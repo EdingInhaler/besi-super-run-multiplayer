@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>BESI Super Run – Online-Multiplayer &amp; Börsen-Kampagne</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230ea5e9'/><text x='16' y='23' font-family='monospace' font-size='20' font-weight='bold' text-anchor='middle' fill='white'>B</text></svg>" />
+<style>
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--background, #0b1120);
+    color: var(--foreground, #f1f5f9);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  .app-shell {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 12px 12px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* Live Real-World BESI Stock Bar */
+  .live-market-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 8px 14px;
+    background: linear-gradient(90deg, rgba(15, 23, 42, 0.96), rgba(19, 30, 56, 0.96));
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 12px;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  }
+
+  .live-market-left, .live-market-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    min-width: 0;
+  }
+
+  .live-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .live-dot.live { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  .live-dot.closed { background: #38bdf8; }
+  .live-dot.offline { background: #f59e0b; }
+
+  .live-price {
+    font-size: 16px;
+    font-weight: 900;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #ffffff;
+  }
+
+  .live-change {
+    font-size: 12px;
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .live-change.up { color: #4ade80; }
+  .live-change.down { color: #f87171; }
+  .live-change.flat { color: #94a3b8; }
+
+  .live-range {
+    font-size: 11px;
+    color: #94a3b8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  #liveMarketSpark {
+    width: 84px;
+    height: 22px;
+    border-radius: 4px;
+    background: rgba(2, 6, 23, 0.55);
+    display: block;
+  }
+
+  .live-regime-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(148, 163, 184, 0.14);
+    color: #e2e8f0;
+    white-space: nowrap;
+  }
+
+  .live-regime-pill.bull, .live-regime-pill.mild_bull {
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(74, 222, 128, 0.45);
+    color: #4ade80;
+  }
+
+  .live-regime-pill.mild_bear, .live-regime-pill.bear {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fca5a5;
+  }
+
+  .live-time {
+    font-size: 11px;
+    color: #94a3b8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .live-toggle-btn {
+    appearance: none;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(148, 163, 184, 0.14);
+    color: #e2e8f0;
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .live-toggle-btn.active {
+    background: rgba(14, 165, 233, 0.24);
+    border-color: #38bdf8;
+    color: #7dd3fc;
+  }
+
+  .ticker-card.live-pulse {
+    border-color: #38bdf8;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+  }
+
+  /* HUD Header Bar */
+  .hud-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    background: var(--card, #131c31);
+    border: 1px solid var(--border, #263554);
+    border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  }
+
+  .hud-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    min-width: 0;
+  }
+
+  .level-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: var(--foreground, #f1f5f9);
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+
+  .lives-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .heart {
+    display: inline-block;
+    width: 14px;
+    height: 13px;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+
+  .heart.lost {
+    opacity: 0.22;
+    filter: grayscale(1);
+  }
+
+  .status-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .badge-suit {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(14, 165, 233, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #38bdf8;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .badge-suit.active {
+    display: inline-flex;
+  }
+
+  .badge-boost {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(250, 204, 21, 0.16);
+    border: 1px solid rgba(250, 204, 21, 0.55);
+    color: #fbbf24;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .badge-boost.active {
+    display: inline-flex;
+  }
+
+  .boost-bar-wrap {
+    width: 48px;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .boost-bar-fill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #f59e0b, #fde047, #38bdf8);
+    transition: width 0.08s linear;
+  }
+
+  .hud-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.15;
+  }
+
+  .stat-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground, #94a3b8);
+    font-weight: 600;
+  }
+
+  .stat-value {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--foreground, #f1f5f9);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .hud-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ticker-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ticker-meta {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+  }
+
+  .ticker-symbol {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    color: #93c5fd;
+  }
+
+  .ticker-price-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .ticker-price {
+    font-size: 15px;
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #ffffff;
+  }
+
+  .ticker-pct {
+    font-size: 12px;
+    font-weight: 700;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .ticker-pct.up { color: #22c55e; }
+  .ticker-pct.down { color: #ef4444; }
+  .ticker-pct.flat { color: #94a3b8; }
+
+  #sparklineCanvas {
+    width: 106px;
+    height: 28px;
+    display: block;
+    border-radius: 4px;
+    background: rgba(2, 6, 23, 0.45);
+  }
+
+  .hud-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .icon-btn {
+    appearance: none;
+    border: 1px solid var(--border, #2b3c5e);
+    background: rgba(148, 163, 184, 0.1);
+    color: var(--foreground, #f1f5f9);
+    border-radius: 7px;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 700;
+    transition: background 0.15s ease, transform 0.1s ease;
+    padding: 0;
+  }
+
+  .icon-btn:hover {
+    background: rgba(56, 189, 248, 0.22);
+  }
+
+  .icon-btn:active {
+    transform: scale(0.95);
+  }
+
+  .icon-btn.active {
+    background: rgba(56, 189, 248, 0.28);
+    border-color: #38bdf8;
+    color: #38bdf8;
+  }
+
+  /* Boss Bar Strip */
+  .boss-bar-strip {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 14px;
+    border-radius: 10px;
+    background: rgba(127, 29, 29, 0.88);
+    border: 1px solid rgba(248, 113, 113, 0.55);
+    color: #fef2f2;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+
+  .boss-bar-strip.active {
+    display: flex;
+  }
+
+  .boss-hp-track {
+    flex: 1;
+    height: 10px;
+    border-radius: 99px;
+    background: rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+
+  .boss-hp-fill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #ef4444, #f97316);
+    transition: width 0.25s ease;
+  }
+
+  /* Game Stage & Canvas */
+  .stage-wrap {
+    position: relative;
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 2px solid var(--border, #263554);
+    background: #070b14;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+    aspect-ratio: 16 / 9;
+  }
+
+  #gameCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #0a101d;
+    touch-action: none;
+  }
+
+  /* Overlays inside the stage */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(7, 11, 22, 0.9);
+    backdrop-filter: blur(4px);
+    z-index: 10;
+    color: #f8fafc;
+    overflow-y: auto;
+  }
+
+  .overlay.active {
+    display: flex;
+  }
+
+  .panel {
+    width: 100%;
+    max-width: 740px;
+    background: rgba(15, 23, 42, 0.97);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 14px;
+    padding: 18px 22px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+
+  .panel-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  }
+
+  .game-title {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+    color: #ffffff;
+  }
+
+  .game-title span {
+    color: #38bdf8;
+  }
+
+  .subtitle {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: #cbd5e1;
+  }
+
+  .ath-chip {
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    color: #4ade80;
+    font-size: 12px;
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .levels-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+  }
+
+  .lvl-card {
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 10px;
+    padding: 9px 10px;
+    cursor: pointer;
+    text-align: left;
+    color: #f8fafc;
+    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+
+  .lvl-card:hover {
+    transform: translateY(-2px);
+    border-color: #38bdf8;
+    background: rgba(30, 41, 59, 0.96);
+  }
+
+  .lvl-card .lvl-num {
+    font-size: 12px;
+    font-weight: 800;
+    color: #38bdf8;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .lvl-card .lvl-name {
+    font-size: 13px;
+    font-weight: 700;
+    margin: 2px 0;
+  }
+
+  .lvl-card .lvl-desc {
+    font-size: 12px;
+    color: #94a3b8;
+    line-height: 1.3;
+  }
+
+  .legend-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 10px 0 14px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+
+  .legend-box {
+    background: rgba(2, 6, 23, 0.45);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 9px;
+    padding: 9px 11px;
+  }
+
+  .legend-box strong {
+    color: #f8fafc;
+  }
+
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 9px 16px;
+    font-size: 14px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.1s ease, filter 0.15s ease, background 0.15s ease;
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .btn-primary {
+    background: linear-gradient(135deg, #0ea5e9, #2563eb);
+    color: #ffffff;
+    box-shadow: 0 6px 18px rgba(14, 165, 233, 0.35);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .btn-success {
+    background: linear-gradient(135deg, #16a34a, #22c55e);
+    color: #052e16;
+    box-shadow: 0 6px 18px rgba(34, 197, 94, 0.3);
+  }
+
+  .btn-success:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .btn-secondary {
+    background: rgba(148, 163, 184, 0.14);
+    border-color: rgba(148, 163, 184, 0.35);
+    color: #f1f5f9;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: rgba(148, 163, 184, 0.24);
+  }
+
+  /* Report & Victory Candlestick Layout */
+  .report-body {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+
+  .chart-frame {
+    background: #070d1b;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .chart-caption {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #94a3b8;
+    font-weight: 700;
+  }
+
+  #reportChartCanvas, #victoryChartCanvas {
+    width: 100%;
+    height: 195px;
+    display: block;
+    border-radius: 6px;
+  }
+
+  .report-stats {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    background: rgba(2, 6, 23, 0.45);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 10px;
+    padding: 12px;
+    font-size: 13px;
+  }
+
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 3px 0;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+  }
+
+  .kv-row:last-child {
+    border-bottom: none;
+  }
+
+  .kv-val {
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #f8fafc;
+  }
+
+  .kv-val.up { color: #4ade80; }
+
+  .grade-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #facc15, #f59e0b);
+    color: #1e293b;
+    font-size: 24px;
+    font-weight: 900;
+  }
+
+  /* Multiplayer UI Styles */
+  .mp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+
+  .mp-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #94a3b8;
+  }
+
+  .mp-input, .mp-select {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: #070d1b;
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .mp-input.code-input {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 19px;
+    letter-spacing: 0.14em;
+    text-align: center;
+    text-transform: uppercase;
+  }
+
+  .color-picker-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .color-swatch {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .color-swatch.active {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 2px #38bdf8;
+    transform: scale(1.08);
+  }
+
+  .mp-error {
+    display: none;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(248, 113, 113, 0.55);
+    color: #fca5a5;
+    font-size: 12px;
+    font-weight: 700;
+    margin: 8px 0;
+  }
+
+  .lobby-code-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(14, 165, 233, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    margin-bottom: 12px;
+  }
+
+  .lobby-code-big {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.12em;
+    color: #38bdf8;
+  }
+
+  .lobby-share-url {
+    font-size: 11px;
+    color: #94a3b8;
+    word-break: break-all;
+  }
+
+  .lobby-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 12px;
+  }
+
+  .lobby-box {
+    background: rgba(2, 6, 23, 0.5);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+
+  .lobby-player-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 6px;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+  }
+
+  .lobby-player-row:last-child {
+    border-bottom: none;
+  }
+
+  .lobby-player-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .lobby-color-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .lobby-player-name {
+    font-weight: 700;
+    font-size: 13px;
+    color: #f8fafc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lobby-badge {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  .lobby-badge.host {
+    background: rgba(250, 204, 21, 0.22);
+    color: #fde047;
+  }
+
+  .lobby-badge.me {
+    background: rgba(56, 189, 248, 0.22);
+    color: #7dd3fc;
+  }
+
+  .lobby-ready-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+
+  .lobby-ready-pill.ready {
+    background: rgba(34, 197, 94, 0.2);
+    color: #4ade80;
+  }
+
+  .lobby-ready-pill.waiting {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+  }
+
+  .lobby-hint {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+
+  /* Live In-Stage Leaderboard, Countdown, Spectate & Toast */
+  .mp-live-board {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 215px;
+    background: rgba(7, 11, 22, 0.78);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 10px;
+    padding: 7px 9px;
+    z-index: 6;
+    display: none;
+    pointer-events: none;
+  }
+
+  .mp-live-board.active {
+    display: block;
+  }
+
+  .mp-live-title {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: #38bdf8;
+    margin-bottom: 4px;
+  }
+
+  .mp-board-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    color: #e2e8f0;
+  }
+
+  .mp-board-row.self {
+    background: rgba(56, 189, 248, 0.2);
+    font-weight: 800;
+  }
+
+  .mp-board-row.out {
+    opacity: 0.52;
+  }
+
+  .mp-board-name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mp-board-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .mp-board-stat {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .countdown-banner {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 8;
+  }
+
+  .countdown-banner.active {
+    display: flex;
+  }
+
+  .countdown-pill {
+    padding: 16px 38px;
+    border-radius: 18px;
+    background: rgba(7, 11, 22, 0.85);
+    border: 2px solid #38bdf8;
+    color: #fde047;
+    font-size: 56px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    text-shadow: 0 4px 18px rgba(0, 0, 0, 0.65);
+  }
+
+  .spectate-banner {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 99px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid #f59e0b;
+    color: #fde047;
+    font-size: 12px;
+    font-weight: 800;
+    z-index: 7;
+    display: none;
+    pointer-events: none;
+  }
+
+  .spectate-banner.active {
+    display: block;
+  }
+
+  .mp-toast {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 99px;
+    background: rgba(15, 23, 42, 0.95);
+    border: 1px solid #38bdf8;
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 700;
+    z-index: 60;
+    display: none;
+    pointer-events: none;
+  }
+
+  .mp-toast.visible {
+    display: block;
+  }
+
+  .results-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+    font-size: 13px;
+  }
+
+  .results-table th {
+    text-align: left;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: #94a3b8;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+  }
+
+  .results-table td {
+    padding: 7px 8px;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+    font-weight: 700;
+  }
+
+  .results-table tr.self-row {
+    background: rgba(56, 189, 248, 0.14);
+  }
+
+  /* Touch Controls */
+  .touch-controls {
+    display: none;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 4px 2px;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+
+  .touch-controls.visible {
+    display: flex;
+  }
+
+  .touch-group {
+    display: flex;
+    gap: 12px;
+  }
+
+  .touch-btn {
+    width: 68px;
+    height: 58px;
+    border-radius: 14px;
+    border: 2px solid var(--border, #334155);
+    background: var(--card, #1e293b);
+    color: var(--foreground, #f8fafc);
+    font-size: 22px;
+    font-weight: 900;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  }
+
+  .touch-btn.jump-btn {
+    width: 112px;
+    background: linear-gradient(135deg, #0284c7, #2563eb);
+    border-color: #38bdf8;
+    color: #ffffff;
+    font-size: 14px;
+    letter-spacing: 0.04em;
+  }
+
+  .touch-btn.pressed {
+    transform: scale(0.94);
+    filter: brightness(1.2);
+  }
+
+  .footer-hint {
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted-foreground, #94a3b8);
+  }
+
+  @media (pointer: coarse) {
+    .touch-controls {
+      display: flex;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .live-market-bar {
+      padding: 8px 10px;
+      gap: 6px;
+    }
+    .live-market-left, .live-market-right {
+      width: 100%;
+      justify-content: space-between;
+    }
+    .live-range {
+      display: none;
+    }
+    .live-regime-pill {
+      white-space: normal;
+      max-width: 100%;
+      line-height: 1.3;
+      font-size: 10.5px;
+    }
+    .hud-bar {
+      padding: 8px 10px;
+      gap: 8px;
+    }
+    .hud-left, .hud-center, .hud-right {
+      width: 100%;
+    }
+    .hud-center {
+      justify-content: flex-start;
+    }
+    .hud-right {
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .ticker-card {
+      min-width: 0;
+      padding: 4px 8px;
+      gap: 6px;
+    }
+    #sparklineCanvas {
+      width: 68px;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      align-items: flex-start;
+      padding: 12px;
+      z-index: 40;
+    }
+    .levels-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .legend-row, .report-body, .lobby-grid {
+      grid-template-columns: 1fr;
+    }
+    .game-title {
+      font-size: 19px;
+    }
+    .mp-live-board {
+      width: 155px;
+      padding: 4px 6px;
+    }
+  }
+
+  .tab-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .tab-btn {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.7);
+    color: #94a3b8;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .tab-btn.active {
+    background: rgba(14, 165, 233, 0.2);
+    border-color: #38bdf8;
+    color: #e0f2fe;
+  }
+
+  .lobby-public-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    background: rgba(15, 23, 42, 0.65);
+    font-size: 13px;
+  }
+
+  .lobby-public-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    color: #e2e8f0;
+    cursor: pointer;
+  }
+
+  .lobby-vis-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(100, 116, 139, 0.28);
+    color: #cbd5e1;
+  }
+
+  .lobby-vis-pill.public {
+    background: rgba(34, 197, 94, 0.2);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.45);
+  }
+
+  .solo-submit-box {
+    margin: 12px 0 4px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(56, 189, 248, 0.26);
+    background: rgba(15, 23, 42, 0.65);
+    text-align: left;
+  }
+
+  .solo-submit-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 6px;
+  }
+
+  .solo-submit-row .mp-input {
+    flex: 1;
+    min-width: 110px;
+  }
+</style>
+<script defer src="/seeded-track.js?v=3"></script>
+<script defer src="/stock-tracker.js?v=3"></script>
+<script defer src="/game.js?v=3"></script>
+<script defer src="/multiplayer.js?v=3"></script>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Echter BESI Live-Aktienkurs Tracker -->
+  <section class="live-market-bar" id="liveMarketBar" aria-label="Echter BESI Live-Aktienkurs">
+    <div class="live-market-left">
+      <span class="live-status-badge">
+        <span class="live-dot offline" id="liveDot"></span>
+        <span id="liveMarketLabel">LADE BESI.AS…</span>
+      </span>
+      <span class="live-price" id="liveMarketPrice">--,-- €</span>
+      <span class="live-change flat" id="liveMarketChange">0,00 € (0,00%)</span>
+      <span class="live-range" id="liveMarketRange">T: --</span>
+    </div>
+    <canvas id="liveMarketSpark" width="84" height="22" title="Intraday BESI.AS Verlauf"></canvas>
+    <div class="live-market-right">
+      <span class="live-regime-pill neutral" id="liveMarketRegime" title="Auswirkung auf das Spiel">SEITWÄRTSMARKT</span>
+      <span class="live-time" id="liveMarketTime">--:--</span>
+      <button class="live-toggle-btn active" id="btnLiveSyncToggle" type="button" title="Echten BESI-Kurs auf Startkurs &amp; Gameplay anwenden">Live-Sync: AN</button>
+      <button class="icon-btn" id="btnLiveRefresh" type="button" title="Aktienkurs jetzt aktualisieren">↻</button>
+    </div>
+  </section>
+
+  <!-- HUD Bar -->
+  <header class="hud-bar" aria-label="Spielstatus und BESI Aktienticker">
+    <div class="hud-left">
+      <div class="level-pill" id="hudLevel">LVL 1/4 · ROHSTOFFABBAU</div>
+      <div class="lives-box" id="hudLives" title="Verbleibende Leben"></div>
+      <div class="status-badges">
+        <span class="badge-suit" id="badgeSuit">REINRAUM-ANZUG</span>
+        <span class="badge-boost" id="badgeBoost">
+          BOOST
+          <span class="boost-bar-wrap"><span class="boost-bar-fill" id="boostBarFill"></span></span>
+        </span>
+      </div>
+    </div>
+
+    <div class="hud-center">
+      <div class="stat-item">
+        <span class="stat-label">Wafer / Teile</span>
+        <span class="stat-value" id="hudItems">0</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">Punkte</span>
+        <span class="stat-value" id="hudScore">0</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">Highscore</span>
+        <span class="stat-value" id="hudHigh">50,00 €</span>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <div class="ticker-card" id="hudTickerCard" title="Dein BESI Spielkurs in dieser Runde">
+        <div class="ticker-meta">
+          <div class="ticker-symbol">BESI · SPIEL <span style="font-weight:600;opacity:0.75;">EUR</span></div>
+          <div class="ticker-price-row">
+            <span class="ticker-price" id="hudPrice">50,00 €</span>
+            <span class="ticker-pct flat" id="hudPct">0,0%</span>
+          </div>
+        </div>
+        <canvas id="sparklineCanvas" width="106" height="28"></canvas>
+      </div>
+      <div class="hud-actions">
+        <button class="icon-btn" id="btnPause" title="Pause (P)">⏸</button>
+        <button class="icon-btn" id="btnRestart" title="Level neu starten (R)">↺</button>
+        <button class="icon-btn" id="btnMute" title="Ton an/aus (M)">🔊</button>
+        <button class="icon-btn" id="btnTouchToggle" title="Touch-Buttons ein/aus">🎮</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Boss HP Strip -->
+  <div class="boss-bar-strip" id="bossBarStrip">
+    <span>SHORT-SELLER / BÄRENMARKT-BOSS</span>
+    <div class="boss-hp-track"><div class="boss-hp-fill" id="bossHpFill"></div></div>
+    <span id="bossHpText">5 / 5 HP</span>
+  </div>
+
+  <!-- Main Stage -->
+  <main class="stage-wrap">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+    <!-- LIVE MP LEADERBOARD HUD -->
+    <aside class="mp-live-board" id="mpLiveBoard" aria-label="Live Rangliste">
+      <div class="mp-live-title">LIVE-RANGLISTE</div>
+      <div id="mpLiveBoardRows"></div>
+    </aside>
+
+    <!-- COUNTDOWN BANNER -->
+    <div class="countdown-banner" id="countdownBanner">
+      <div class="countdown-pill" id="countdownText">3</div>
+    </div>
+
+    <!-- SPECTATE PILL -->
+    <div class="spectate-banner" id="mpSpectateBanner"></div>
+
+    <!-- TOAST -->
+    <div class="mp-toast" id="mpToast" role="status"></div>
+
+    <!-- START OVERLAY -->
+    <section class="overlay active" id="overlayStart">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h1 class="game-title">BESI <span>SUPER RUN</span></h1>
+            <p class="subtitle">Solo-Kampagne oder Online-Multiplayer mit Freundschaftscode (2–8 Spieler).</p>
+          </div>
+          <div class="ath-chip" id="startAthChip">Allzeithoch: 50,00 €</div>
+        </div>
+
+        <div class="levels-grid" id="levelSelectGrid">
+          <button class="lvl-card" data-level="0">
+            <div class="lvl-num">Level 1</div>
+            <div class="lvl-name">Rohstoffabbau</div>
+            <div class="lvl-desc">Mine &amp; Tagebau: Kohlearbeiter, rollende Loren &amp; fallende Felsen.</div>
+          </button>
+          <button class="lvl-card" data-level="1">
+            <div class="lvl-num">Level 2</div>
+            <div class="lvl-name">Präzisionsfertigung</div>
+            <div class="lvl-desc">CNC-Werk: Schweißroboter, Zahnräder, Kräne &amp; Dampfventile.</div>
+          </button>
+          <button class="lvl-card" data-level="2">
+            <div class="lvl-num">Level 3</div>
+            <div class="lvl-name">Reinraum-Montage</div>
+            <div class="lvl-desc">Hybrid Bonding: Staubmonster, ESD-Blitze, Greifarme &amp; Laser.</div>
+          </button>
+          <button class="lvl-card" data-level="3">
+            <div class="lvl-num">Level 4</div>
+            <div class="lvl-name">Weltmarkt &amp; Börse</div>
+            <div class="lvl-desc">Logistik, Chip-Bugs &amp; Endboss „Bärenmarkt-Short-Seller“.</div>
+          </button>
+        </div>
+
+        <div class="legend-row">
+          <div class="legend-box">
+            <strong>Steuerung:</strong> <code>← →</code> / <code>A D</code> Laufen · <code>Leertaste</code> / <code>W</code> / <code>↑</code> Springen · Mobil: Touch-Buttons oder direkt auf dem Spielfeld wischen.
+          </div>
+          <div class="legend-box">
+            <strong>Power-ups &amp; Aktie:</strong> Auf Gegner springen (+1,25 €) · <code>?</code>-Kisten geben <strong>Reinraum-Anzug</strong> &amp; <strong>Hybrid-Bonding-Boost</strong>.
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btnLeaderboard">🏆 Top 10</button>
+          <button class="btn btn-secondary" id="btnMpJoin">Mit Code beitreten</button>
+          <button class="btn btn-success" id="btnMpQuickMatch">Schnellspiel (Quick Match)</button>
+          <button class="btn btn-success" id="btnMpCreate">Raum erstellen</button>
+          <button class="btn btn-primary" id="btnStartGame">Solo starten (Level 1)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MULTIPLAYER JOIN OVERLAY -->
+    <section class="overlay" id="overlayMpJoin">
+      <div class="panel" style="max-width:480px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" style="font-size:21px;">MIT <span>FREUNDSCHAFTSCODE</span> BEITRETEN</h2>
+            <p class="subtitle">Gib deinen Spitznamen und den 6-stelligen Raumcode ein.</p>
+          </div>
+        </div>
+
+        <div class="mp-field">
+          <label class="mp-label" for="mpJoinNick">Spitzname (max. 16 Zeichen)</label>
+          <input class="mp-input" id="mpJoinNick" type="text" maxlength="16" placeholder="BESI-Ing" />
+        </div>
+
+        <div class="mp-field">
+          <span class="mp-label">Avatar-Farbe</span>
+          <div class="color-picker-row" id="mpJoinColors"></div>
+        </div>
+
+        <div class="mp-field">
+          <label class="mp-label" for="mpJoinCode">Freundschaftscode</label>
+          <input class="mp-input code-input" id="mpJoinCode" type="text" maxlength="7" placeholder="K7P-4M9" />
+        </div>
+
+        <div class="mp-error" id="mpJoinError"></div>
+
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btnJoinBack">Zurück</button>
+          <button class="btn btn-primary" id="btnJoinSubmit">Raum beitreten</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MULTIPLAYER LOBBY OVERLAY -->
+    <section class="overlay" id="overlayLobby">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" style="font-size:20px;">MULTIPLAYER <span>LOBBY</span></h2>
+            <p class="subtitle">Gleicher Level-Seed für alle – faires Rennen in Echtzeit!</p>
+          </div>
+          <div class="btn-row" style="margin-top:0;">
+            <button class="btn btn-secondary" id="btnCopyCode">Code kopieren</button>
+            <button class="btn btn-primary" id="btnShareLink">Einladungslink teilen</button>
+          </div>
+        </div>
+
+        <div class="lobby-code-bar">
+          <div>
+            <div class="mp-label">Freundschaftscode</div>
+            <div class="lobby-code-big" id="lobbyCodeDisplay">--- ---</div>
+          </div>
+          <div style="text-align:right; max-width:360px;">
+            <div class="mp-label">Einladungslink</div>
+            <div class="lobby-share-url" id="lobbyShareUrl"></div>
+          </div>
+        </div>
+
+        <div class="lobby-grid">
+          <div class="lobby-box">
+            <div class="mp-label" style="margin-bottom:6px;">Spieler im Raum (2–8)</div>
+            <div id="lobbyPlayersList"></div>
+            <div class="lobby-hint" id="lobbyStatusHint"></div>
+          </div>
+
+          <div class="lobby-box">
+            <div class="mp-field">
+              <label class="mp-label" for="lobbyNickInput">Dein Spitzname</label>
+              <input class="mp-input" id="lobbyNickInput" type="text" maxlength="16" placeholder="BESI-Ing" />
+            </div>
+
+            <div class="mp-field">
+              <span class="mp-label">Avatar-Farbe</span>
+              <div class="color-picker-row" id="lobbyColorPicker"></div>
+            </div>
+
+            <div class="mp-field">
+              <label class="mp-label" for="lobbyModeSelect">Spielmodus (Host)</label>
+              <select class="mp-select" id="lobbyModeSelect">
+                <option value="last_standing">Last Runner Standing (3 Leben)</option>
+                <option value="points_race">Punkte-Rennen (Unendlich Leben)</option>
+              </select>
+            </div>
+
+            <div class="mp-field" style="margin-bottom:0;">
+              <label class="mp-label" for="lobbyThemeSelect">Strecken-Thema (Host)</label>
+              <select class="mp-select" id="lobbyThemeSelect">
+                <option value="0">1 · Tagebau &amp; Mine</option>
+                <option value="1">2 · Präzisionsfertigung (CNC)</option>
+                <option value="2">3 · Reinraum &amp; Hybrid Bonding</option>
+                <option value="3">4 · Weltmarkt &amp; Börsen-Sprint</option>
+              </select>
+            </div>
+
+            <div class="lobby-public-row">
+              <label class="lobby-public-label" for="lobbyPublicToggle">
+                <input type="checkbox" id="lobbyPublicToggle" />
+                <span>Öffentliche Lobby (Quick Match)</span>
+              </label>
+              <span class="lobby-vis-pill" id="lobbyVisibilityPill">Privat</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mp-error" id="lobbyErrorBanner"></div>
+
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btnLobbyLeave">Raum verlassen</button>
+          <button class="btn btn-success" id="btnLobbyReady">Bereit melden!</button>
+          <button class="btn btn-primary" id="btnLobbyStart">Rennen starten!</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOP-10 LEADERBOARD OVERLAY -->
+    <section class="overlay" id="overlayLeaderboard">
+      <div class="panel" style="max-width:640px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" style="font-size:21px; color:#fde047;">TOP-10 <span>BESTENLISTE</span></h2>
+            <p class="subtitle">Dauerhaft auf deinem Server gespeichert (SQLite).</p>
+          </div>
+          <button class="btn btn-secondary" id="btnLeaderboardRefresh">Aktualisieren</button>
+        </div>
+
+        <div class="tab-row" role="tablist" aria-label="Bestenlisten-Kategorie">
+          <button type="button" class="tab-btn active" id="tabLbMp" role="tab" aria-selected="true">Multiplayer Top 10</button>
+          <button type="button" class="tab-btn" id="tabLbSolo" role="tab" aria-selected="false">Solo Top 10</button>
+        </div>
+
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>Platz</th>
+              <th>Spieler</th>
+              <th>Details</th>
+              <th>Punkte</th>
+              <th>BESI-Kurs</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardRows"></tbody>
+        </table>
+
+        <p class="subtitle" id="leaderboardStatusMsg" style="margin-top:10px;"></p>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btnLeaderboardClose">Zurück zum Hauptmenü</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MULTIPLAYER RESULTS OVERLAY -->
+    <section class="overlay" id="overlayMpResults">
+      <div class="panel" style="max-width:640px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" style="font-size:21px; color:#fde047;">SIEGEREHRUNG · <span>BESI RENNEN</span></h2>
+            <p class="subtitle" id="mpResultsSubtitle">Rennen abgeschlossen!</p>
+          </div>
+        </div>
+
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>Platz</th>
+              <th>Spieler</th>
+              <th>Status</th>
+              <th>Punkte</th>
+              <th>BESI-Kurs</th>
+            </tr>
+          </thead>
+          <tbody id="mpResultsRows"></tbody>
+        </table>
+
+        <p class="subtitle" id="mpResultsHint" style="margin-top:10px;"></p>
+
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btnMpResultsLeave">Zum Hauptmenü</button>
+          <button class="btn btn-success" id="btnMpRematch">Nochmal spielen</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAUSE OVERLAY -->
+    <section class="overlay" id="overlayPause">
+      <div class="panel" style="max-width:420px; text-align:center;">
+        <h2 class="game-title" style="font-size:22px; margin-bottom:6px;">PRODUKTIONSPAUSE</h2>
+        <p class="subtitle" style="margin-bottom:16px;">Maschinen kalibrieren oder Schicht fortsetzen.</p>
+        <div class="btn-row" style="justify-content:center;">
+          <button class="btn btn-primary" id="btnResume">Weiterspielen</button>
+          <button class="btn btn-secondary" id="btnPauseRestart">Level neu starten</button>
+          <button class="btn btn-secondary" id="btnPauseMenu">Hauptmenü</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- QUARTERLY STOCK REPORT OVERLAY -->
+    <section class="overlay" id="overlayReport">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" id="reportTitle" style="font-size:20px;">Q1 BERICHT: ROHSTOFFE GESICHERT!</h2>
+            <p class="subtitle" id="reportSubtitle">BESI meldet erfolgreiche Meilenstein-Auslieferung.</p>
+          </div>
+          <div class="ath-chip" id="reportBadge">+0,0%</div>
+        </div>
+
+        <div class="report-body">
+          <div class="chart-frame">
+            <div class="chart-caption">
+              <span>EURONEXT: BESI · QUARTALSRALLYE</span>
+              <span id="reportChartPrice" style="color:#4ade80;">50,00 €</span>
+            </div>
+            <canvas id="reportChartCanvas" width="420" height="195"></canvas>
+          </div>
+          <div class="report-stats">
+            <div>
+              <div class="kv-row"><span>Kurs vor Quartal</span><span class="kv-val" id="repPrev">50,00 €</span></div>
+              <div class="kv-row"><span>Meilenstein-Bonus</span><span class="kv-val up" id="repMile">+20,00 €</span></div>
+              <div class="kv-row"><span>Flaggen- &amp; Zeitbonus</span><span class="kv-val up" id="repTime">+5,00 €</span></div>
+              <div class="kv-row"><span>Gesammelte Teile / Wafer</span><span class="kv-val" id="repItems">0</span></div>
+              <div class="kv-row"><span>Besiegte Gegner</span><span class="kv-val" id="repKills">0</span></div>
+            </div>
+            <div style="padding-top:8px; border-top:1px solid rgba(148,163,184,0.22); display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-weight:700; color:#cbd5e1;">Neuer BESI-Kurs</span>
+              <span class="kv-val up" id="repNew" style="font-size:18px;">75,00 €</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-success" id="btnNextLevel">Nächstes Level starten →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- GAME OVER OVERLAY -->
+    <section class="overlay" id="overlayGameOver">
+      <div class="panel" style="max-width:460px; text-align:center;">
+        <h2 class="game-title" style="font-size:23px; color:#f87171;">BÄRENMARKT-CRASH!</h2>
+        <p class="subtitle" style="margin:6px 0 14px;">Alle Leben verbraucht – die Produktion musste gestoppt werden.</p>
+        <div class="report-stats" style="margin-bottom:14px;">
+          <div class="kv-row"><span>Erreichtes Level</span><span class="kv-val" id="goLevel">Level 1</span></div>
+          <div class="kv-row"><span>Höchster Kurs im Lauf</span><span class="kv-val up" id="goPeak">50,00 €</span></div>
+          <div class="kv-row"><span>Endpunkte</span><span class="kv-val" id="goScore">0</span></div>
+        </div>
+        <div class="solo-submit-box">
+          <label class="mp-label" for="soloGoNick">In Solo-Bestenliste eintragen</label>
+          <div class="solo-submit-row">
+            <input class="mp-input" id="soloGoNick" type="text" maxlength="16" placeholder="BESI-Ing" />
+            <button type="button" class="btn btn-success" id="btnSoloGoSubmit">Speichern</button>
+          </div>
+          <div class="lobby-hint" id="soloGoStatus"></div>
+        </div>
+        <div class="btn-row" style="justify-content:center;">
+          <button class="btn btn-primary" id="btnRetryLevel">Level erneut versuchen</button>
+          <button class="btn btn-secondary" id="btnNewCampaign">Neue Kampagne</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VICTORY OVERLAY -->
+    <section class="overlay" id="overlayVictory">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" style="font-size:21px; color:#fde047;">ALLZEITHOCH! BÖRSENGLOCKE GELÄUTET!</h2>
+            <p class="subtitle">Die BESI Hybrid-Bonding-Maschinen erobern den Weltmarkt. Short-Seller geschlagen!</p>
+          </div>
+          <div class="grade-badge" id="vicGrade">S</div>
+        </div>
+
+        <div class="report-body">
+          <div class="chart-frame">
+            <div class="chart-caption">
+              <span>JAHRESABSCHLUSS · BESI (Q1–Q4)</span>
+              <span id="vicAthLabel" style="color:#fde047;">ATH!</span>
+            </div>
+            <canvas id="victoryChartCanvas" width="420" height="195"></canvas>
+          </div>
+          <div class="report-stats">
+            <div>
+              <div class="kv-row"><span>Startkurs</span><span class="kv-val" id="vicStartPrice">50,00 €</span></div>
+              <div class="kv-row"><span>Endkurs (ATH)</span><span class="kv-val up" id="vicFinalPrice">210,00 €</span></div>
+              <div class="kv-row"><span>Kursgewinn</span><span class="kv-val up" id="vicReturn">+320,00%</span></div>
+              <div class="kv-row"><span>Gesamtpunkte</span><span class="kv-val" id="vicScore">0</span></div>
+              <div class="kv-row"><span>Wafer &amp; Gegner</span><span class="kv-val" id="vicTotals">0 / 0</span></div>
+            </div>
+            <div style="font-size:12px; color:#94a3b8;" id="vicVerdict">
+              Herausragende Performance – Institutionelle Anleger stürmen die BESI-Aktie!
+            </div>
+          </div>
+        </div>
+
+        <div class="solo-submit-box">
+          <label class="mp-label" for="soloVicNick">In Solo-Bestenliste eintragen</label>
+          <div class="solo-submit-row">
+            <input class="mp-input" id="soloVicNick" type="text" maxlength="16" placeholder="BESI-Ing" />
+            <button type="button" class="btn btn-success" id="btnSoloVicSubmit">Speichern</button>
+          </div>
+          <div class="lobby-hint" id="soloVicStatus"></div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btnVicMenu">Levelauswahl</button>
+          <button class="btn btn-success" id="btnPlayAgain">Nochmal spielen</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Mobile / Optional Touch Controls -->
+  <div class="touch-controls" id="touchControls" aria-label="Touch-Steuerung">
+    <div class="touch-group">
+      <button class="touch-btn" id="touchLeft" aria-label="Links">◀</button>
+      <button class="touch-btn" id="touchRight" aria-label="Rechts">▶</button>
+    </div>
+    <button class="touch-btn jump-btn" id="touchJump" aria-label="Springen">SPRINGEN ▲</button>
+  </div>
+
+  <div class="footer-hint">
+    Tipp: Halte die Sprungtaste länger für höhere Sprünge · Springe unter <strong>?</strong>-Werkzeugkisten für Reinraum-Anzug &amp; Hybrid-Bonding-Boost.
+  </div>
+</div>
+</body>
+</html>
