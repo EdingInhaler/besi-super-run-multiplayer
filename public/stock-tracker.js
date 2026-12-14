@@ -88,6 +88,66 @@
     sparkCtx.fill();
   }
 
+  function computeClientMarketEvent(changePercent) {
+    const pct = typeof changePercent === 'number' && Number.isFinite(changePercent) ? changePercent : 0;
+    if (pct >= 1.5) {
+      return {
+        id: 'bullrun',
+        name: 'Bullrun-Modus',
+        badge: 'BULLRUN-MODUS',
+        summary: '+50% Gold-Bonus · +15% Kurs-Boost · +6% Tempo',
+        threshold: '+1.5%',
+        goldBonusMultiplier: 1.5,
+        scoreMultiplier: 1.0,
+        riskMultiplier: 0.9,
+        gainMultiplier: 1.15,
+        dipMultiplier: 0.9,
+        speedMultiplier: 1.06,
+        enemySpeedMultiplier: 1.0,
+        hazardSpeedMultiplier: 1.0
+      };
+    }
+    if (pct <= -1.5) {
+      return {
+        id: 'crash',
+        name: 'Crash-Challenge',
+        badge: 'CRASH-CHALLENGE',
+        summary: 'Höheres Risiko (+25% Dip & schneller) · 1,5× Punkte',
+        threshold: '-1.5%',
+        goldBonusMultiplier: 1.0,
+        scoreMultiplier: 1.5,
+        riskMultiplier: 1.25,
+        gainMultiplier: 0.92,
+        dipMultiplier: 1.25,
+        speedMultiplier: 1.0,
+        enemySpeedMultiplier: 1.16,
+        hazardSpeedMultiplier: 1.18
+      };
+    }
+    return {
+      id: 'sideways',
+      name: 'Seitwärtsmarkt',
+      badge: 'SEITWÄRTSMARKT',
+      summary: 'Normaler Marktmodus (1,0×)',
+      threshold: '±1.5%',
+      goldBonusMultiplier: 1.0,
+      scoreMultiplier: 1.0,
+      riskMultiplier: 1.0,
+      gainMultiplier: 1.0,
+      dipMultiplier: 1.0,
+      speedMultiplier: 1.0,
+      enemySpeedMultiplier: 1.0,
+      hazardSpeedMultiplier: 1.0
+    };
+  }
+
+  function getMarketEvent() {
+    if (!liveSyncEnabled || !currentQuote) {
+      return computeClientMarketEvent(0);
+    }
+    return currentQuote.liveEvent || computeClientMarketEvent(currentQuote.changePercent);
+  }
+
   function renderLiveBar() {
     if (elSyncBtn) {
       elSyncBtn.textContent = liveSyncEnabled ? 'Live-Sync: AN' : 'Live-Sync: AUS';
@@ -126,9 +186,25 @@
       elRange.textContent = `T: ${fmtEuro(q.dayLow)}–${fmtEuro(q.dayHigh)}`;
     }
 
-    if (elRegime && q.regime) {
-      elRegime.textContent = `${q.regime.label}: ${q.regime.summary}`;
-      elRegime.className = 'live-regime-pill ' + q.regime.id;
+    if (elRegime) {
+      const ev = getMarketEvent();
+      if (!liveSyncEnabled) {
+        elRegime.textContent = '📊 SEITWÄRTSMARKT · Live-Sync AUS';
+        elRegime.className = 'live-regime-pill sideways';
+        elRegime.title = 'Live-Sync deaktiviert – normaler Seitwärtsmarkt';
+      } else if (ev.id === 'bullrun') {
+        elRegime.textContent = '🐂 BULLRUN-MODUS · 1,5× Gold-Bonus';
+        elRegime.className = 'live-regime-pill bullrun';
+        elRegime.title = ev.summary || '';
+      } else if (ev.id === 'crash') {
+        elRegime.textContent = '📉 CRASH-CHALLENGE · 1,5× Punkte · Risiko↑';
+        elRegime.className = 'live-regime-pill crash';
+        elRegime.title = ev.summary || '';
+      } else {
+        elRegime.textContent = '📊 SEITWÄRTSMARKT · Normal (1,0×)';
+        elRegime.className = 'live-regime-pill sideways';
+        elRegime.title = ev.summary || '';
+      }
     }
 
     if (elTime) {
@@ -148,7 +224,9 @@
 
   function applyQuote(quote) {
     if (!quote || typeof quote !== 'object' || typeof quote.price !== 'number') return;
-    currentQuote = quote;
+    currentQuote = quote.liveEvent
+      ? quote
+      : { ...quote, liveEvent: computeClientMarketEvent(quote.changePercent) };
     renderLiveBar();
     notifySubscribers();
   }
@@ -200,6 +278,7 @@
     getQuote() {
       return currentQuote;
     },
+    getMarketEvent,
     isLiveSyncEnabled() {
       return liveSyncEnabled;
     },

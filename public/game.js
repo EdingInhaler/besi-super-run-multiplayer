@@ -12,6 +12,11 @@
   const START_PRICE = 50.00;
   const MIN_PRICE = 15.00;
   const STORAGE_KEY = 'besi_super_run_records_v1';
+  const SKIN_STORAGE_KEY = 'besi_player_skin_v1';
+  const GHOST_TOGGLE_STORAGE_KEY = 'besi_solo_ghost_enabled_v1';
+  const MAX_GHOST_JSON_BYTES = 30000;
+  const MAX_GHOST_POINTS_TOTAL = 1400;
+  const GHOST_SAMPLE_INTERVAL_MS = 150;
 
   const GRAVITY = 1550;
   const MAX_FALL = 820;
@@ -590,6 +595,11 @@
     clearAnimTimer: 0,
     world: null,
     player: null,
+    playerSkin: loadStoredSkin(),
+    soloGhostEnabled: loadSoloGhostEnabled(),
+    soloTopGhost: null,
+    soloGhostRec: { levels: {}, lastSampleMs: -999 },
+    soloGhostReplayCache: null,
     boss: null,
     particles: [],
     popups: [],
@@ -615,24 +625,63 @@
     }
   };
 
-  const NEUTRAL_REGIME = {
-    id: 'neutral',
-    label: 'SEITWÄRTSMARKT',
+  const SIDEWAYS_EVENT = {
+    id: 'sideways',
+    name: 'Seitwärtsmarkt',
+    badge: 'SEITWÄRTSMARKT',
+    summary: 'Normaler Marktmodus (1,0×)',
+    goldBonusMultiplier: 1.0,
+    scoreMultiplier: 1.0,
+    riskMultiplier: 1.0,
     gainMultiplier: 1.0,
     dipMultiplier: 1.0,
-    scoreMultiplier: 1.0,
     speedMultiplier: 1.0,
-    enemySpeedMultiplier: 1.0
+    enemySpeedMultiplier: 1.0,
+    hazardSpeedMultiplier: 1.0
   };
 
   function isLiveSyncOn() {
     return window.BesiStockTracker ? window.BesiStockTracker.isLiveSyncEnabled() : true;
   }
 
-  function getActiveRegime() {
-    if (!isLiveSyncOn()) return NEUTRAL_REGIME;
+  function getActiveMarketEvent() {
+    if (!isLiveSyncOn()) return SIDEWAYS_EVENT;
     const q = game.mp.active && game.mp.stockQuote ? game.mp.stockQuote : game.liveStock;
-    return q && q.regime ? q.regime : NEUTRAL_REGIME;
+    if (q && q.liveEvent) return q.liveEvent;
+    const pct = q && typeof q.changePercent === 'number' && Number.isFinite(q.changePercent) ? q.changePercent : 0;
+    if (pct >= 1.5) {
+      return {
+        id: 'bullrun',
+        name: 'Bullrun-Modus',
+        badge: 'BULLRUN-MODUS',
+        summary: '+50% Gold-Bonus · +15% Kurs-Boost · +6% Tempo',
+        goldBonusMultiplier: 1.5,
+        scoreMultiplier: 1.0,
+        riskMultiplier: 0.9,
+        gainMultiplier: 1.15,
+        dipMultiplier: 0.9,
+        speedMultiplier: 1.06,
+        enemySpeedMultiplier: 1.0,
+        hazardSpeedMultiplier: 1.0
+      };
+    }
+    if (pct <= -1.5) {
+      return {
+        id: 'crash',
+        name: 'Crash-Challenge',
+        badge: 'CRASH-CHALLENGE',
+        summary: 'Höheres Risiko (+25% Dip & schneller) · 1,5× Punkte',
+        goldBonusMultiplier: 1.0,
+        scoreMultiplier: 1.5,
+        riskMultiplier: 1.25,
+        gainMultiplier: 0.92,
+        dipMultiplier: 1.25,
+        speedMultiplier: 1.0,
+        enemySpeedMultiplier: 1.16,
+        hazardSpeedMultiplier: 1.18
+      };
+    }
+    return SIDEWAYS_EVENT;
   }
 
   function getDynamicStartPrice(explicitQuote) {
@@ -649,9 +698,12 @@
     return Math.max(10.0, Number((base * 0.25).toFixed(2)));
   }
 
-  function addScore(basePoints) {
-    const mul = getActiveRegime().scoreMultiplier || 1.0;
-    game.score += Math.round(basePoints * mul);
+  function addScore(basePoints, opts) {
+    const ev = getActiveMarketEvent();
+    const scoreMul = ev.scoreMultiplier || 1.0;
+    const goldMul = opts && opts.gold ? (ev.goldBonusMultiplier || 1.0) : 1.0;
+    game.score += Math.round(basePoints * scoreMul * goldMul);
+    checkSkinUnlocks(game.score);
   }
 
   function applyLiveStockUpdate(quote) {
@@ -698,11 +750,109 @@
   }
 
   function loadRecords() {
+    let base = { bestPrice: START_PRICE, bestScore: 0, unlockedSkins: ['classic'] };
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          base.bestPrice = Number(parsed.bestPrice) || START_PRICE;
+          base.bestScore = Number(parsed.bestScore) || 0;
+          if (Array.isArray(parsed.unlockedSkins)) {
+            base.unlockedSkins = parsed.unlockedSkins;
+          }
+        }
+      }
     } catch (_) {}
-    return { bestPrice: START_PRICE, bestScore: 0 };
+    if (window.BesiSkins) {
+      const earned = window.BesiSkins.getUnlockedSkinIds(base.bestScore);
+      const merged = new Set([...base.unlockedSkins, ...earned]);
+      base.unlockedSkins = window.BesiSkins.VALID_SKIN_IDS.filter((id) => merged.has(id));
+    }
+    return base;
+  }
+
+  function loadStoredSkin() {
+    let candidate = 'classic';
+    try {
+      const raw = localStorage.getItem(SKIN_STORAGE_KEY);
+      if (raw) candidate = raw;
+    } catch (_) {}
+    if (!window.BesiSkins) return 'classic';
+    const clean = window.BesiSkins.sanitizeSkin(candidate, 'classic');
+    return window.BesiSkins.isSkinUnlocked(clean, records.bestScore) ? clean : 'classic';
+  }
+
+  function loadSoloGhostEnabled() {
+    try {
+      const raw = localStorage.getItem(GHOST_TOGGLE_STORAGE_KEY);
+      if (raw === 'false' || raw === '0') return false;
+    } catch (_) {}
+    return true;
+  }
+
+  function setSoloGhostEnabled(enabled) {
+    game.soloGhostEnabled = Boolean(enabled);
+    try {
+      localStorage.setItem(GHOST_TOGGLE_STORAGE_KEY, game.soloGhostEnabled ? 'true' : 'false');
+    } catch (_) {}
+    updateHUD();
+  }
+
+  function checkSkinUnlocks(scoreCandidate) {
+    const val = Math.max(0, Math.round(Number(scoreCandidate) || 0));
+    let changed = false;
+    const newlyUnlocked = [];
+    if (val > (records.bestScore || 0)) {
+      records.bestScore = val;
+      changed = true;
+    }
+    if (window.BesiSkins) {
+      const existing = new Set(Array.isArray(records.unlockedSkins) ? records.unlockedSkins : ['classic']);
+      const earned = window.BesiSkins.getUnlockedSkinIds(records.bestScore);
+      for (let i = 0; i < earned.length; i++) {
+        if (!existing.has(earned[i])) {
+          existing.add(earned[i]);
+          newlyUnlocked.push(earned[i]);
+          changed = true;
+        }
+      }
+      records.unlockedSkins = window.BesiSkins.VALID_SKIN_IDS.filter((id) => existing.has(id));
+    }
+    if (changed) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch (_) {}
+      window.dispatchEvent(new CustomEvent('besigame:skinsupdated', {
+        detail: {
+          bestScore: records.bestScore,
+          unlockedSkins: records.unlockedSkins,
+          newlyUnlocked,
+          selectedSkin: game.playerSkin
+        }
+      }));
+    }
+    return newlyUnlocked;
+  }
+
+  function setPlayerSkin(skinId) {
+    if (!window.BesiSkins) return false;
+    const clean = window.BesiSkins.sanitizeSkin(skinId, 'classic');
+    const unlocked = new Set(records.unlockedSkins || ['classic']);
+    if (!window.BesiSkins.isSkinUnlocked(clean, records.bestScore) && !unlocked.has(clean)) {
+      return false;
+    }
+    game.playerSkin = clean;
+    try {
+      localStorage.setItem(SKIN_STORAGE_KEY, clean);
+    } catch (_) {}
+    window.dispatchEvent(new CustomEvent('besigame:skinsupdated', {
+      detail: {
+        bestScore: records.bestScore,
+        unlockedSkins: records.unlockedSkins,
+        newlyUnlocked: [],
+        selectedSkin: game.playerSkin
+      }
+    }));
+    return true;
   }
 
   function saveRecords() {
@@ -718,6 +868,7 @@
     if (changed) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch (_) {}
     }
+    checkSkinUnlocks(game.score);
     updateRecordDisplays();
   }
 
@@ -732,8 +883,12 @@
   function adjustStock(delta, worldX, worldY, label, opts) {
     let effective = Number(delta) || 0;
     if (!(opts && opts.raw)) {
-      const reg = getActiveRegime();
-      effective = effective >= 0 ? effective * reg.gainMultiplier : effective * reg.dipMultiplier;
+      const ev = getActiveMarketEvent();
+      if (effective >= 0) {
+        effective *= (opts && opts.gold) ? (ev.goldBonusMultiplier || 1.0) : (ev.gainMultiplier || 1.0);
+      } else {
+        effective *= (ev.dipMultiplier || 1.0);
+      }
     }
     effective = Math.round(effective * 100) / 100;
 
@@ -799,12 +954,184 @@
   /* =========================================================
      LEVEL INITIALIZATION & RESET
   ========================================================= */
+  function resetSoloGhostRecording() {
+    game.soloGhostRec = { levels: {}, lastSampleMs: -999 };
+    game.soloGhostReplayCache = null;
+  }
+
+  function startLevelGhostRecording(levelNumber) {
+    if (game.mp.active) return;
+    const key = String(Math.max(1, Math.min(4, Math.round(Number(levelNumber) || 1))));
+    game.soloGhostRec.levels[key] = [];
+    game.soloGhostRec.lastSampleMs = -999;
+  }
+
+  function recordSoloGhostSample(force = false) {
+    if (game.mp.active || !game.player || !game.world) return;
+    const lvlKey = String((Number(game.levelIndex) || 0) + 1);
+    if (!game.soloGhostRec.levels[lvlKey]) {
+      game.soloGhostRec.levels[lvlKey] = [];
+    }
+    const arr = game.soloGhostRec.levels[lvlKey];
+    const tMs = clamp(Math.round(game.levelTime * 1000), 0, 3600000);
+    if (!force && arr.length > 0 && tMs - game.soloGhostRec.lastSampleMs < GHOST_SAMPLE_INTERVAL_MS) {
+      return;
+    }
+
+    const nx = clamp(Math.round(game.player.x), 0, 6000);
+    const ny = clamp(Math.round(game.player.y), -200, 700);
+
+    if (arr.length > 0) {
+      const last = arr[arr.length - 1];
+      if (tMs < last[0]) return;
+      if (!force && Math.abs(nx - last[1]) < 2 && Math.abs(ny - last[2]) < 2 && tMs - last[0] < 600) {
+        return;
+      }
+      if (tMs === last[0] && nx === last[1] && ny === last[2]) {
+        return;
+      }
+    }
+
+    arr.push([tMs, nx, ny]);
+    game.soloGhostRec.lastSampleMs = tMs;
+
+    if (arr.length > 650) {
+      const thinned = [arr[0]];
+      for (let i = 1; i < arr.length - 1; i += 2) {
+        thinned.push(arr[i]);
+      }
+      thinned.push(arr[arr.length - 1]);
+      game.soloGhostRec.levels[lvlKey] = thinned;
+    }
+  }
+
+  function downsamplePointsArray(pts, targetLen) {
+    if (!Array.isArray(pts) || pts.length <= targetLen) return pts;
+    if (targetLen < 2) return pts.slice(0, 2);
+    const out = [pts[0]];
+    const innerTarget = targetLen - 2;
+    const span = pts.length - 2;
+    let lastIdx = 0;
+    for (let i = 1; i <= innerTarget; i++) {
+      let idx = Math.round((i / (innerTarget + 1)) * span) + 1;
+      if (idx <= lastIdx) idx = lastIdx + 1;
+      if (idx >= pts.length - 1) break;
+      out.push(pts[idx]);
+      lastIdx = idx;
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  }
+
+  function buildCompactSoloGhostReplay() {
+    const rawLevels = (game.soloGhostRec && game.soloGhostRec.levels) || {};
+    const levels = {};
+    let totalPts = 0;
+
+    for (const k of ['1', '2', '3', '4']) {
+      const pts = rawLevels[k];
+      if (Array.isArray(pts) && pts.length >= 2) {
+        levels[k] = pts.map((p) => [p[0], p[1], p[2]]);
+        totalPts += pts.length;
+      }
+    }
+
+    if (totalPts < 2) return null;
+
+    if (totalPts > MAX_GHOST_POINTS_TOTAL) {
+      const ratio = MAX_GHOST_POINTS_TOTAL / totalPts;
+      for (const k of Object.keys(levels)) {
+        const target = Math.max(2, Math.floor(levels[k].length * ratio));
+        levels[k] = downsamplePointsArray(levels[k], target);
+      }
+    }
+
+    let payload = { v: 1, levels };
+    let serialized = JSON.stringify(payload);
+    let guard = 0;
+    while (serialized.length > MAX_GHOST_JSON_BYTES && guard < 8) {
+      guard += 1;
+      let shrunk = false;
+      for (const k of Object.keys(levels)) {
+        if (levels[k].length > 4) {
+          levels[k] = downsamplePointsArray(levels[k], Math.max(2, Math.floor(levels[k].length * 0.72)));
+          shrunk = true;
+        }
+      }
+      if (!shrunk) break;
+      payload = { v: 1, levels };
+      serialized = JSON.stringify(payload);
+    }
+
+    if (serialized.length > MAX_GHOST_JSON_BYTES) return null;
+    return payload;
+  }
+
+  async function fetchTopSoloGhost() {
+    try {
+      const res = await fetch(`/api/ghost/solo?_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      game.soloTopGhost = data && data.ok && data.ghost ? data.ghost : null;
+      updateHUD();
+      return game.soloTopGhost;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function sampleSoloGhostPosition(points, tMs) {
+    if (!Array.isArray(points) || points.length === 0) return null;
+    if (points.length === 1 || tMs <= points[0][0]) {
+      return { x: points[0][1], y: points[0][2], vx: 0, facing: 1, onGround: true, finished: false };
+    }
+    const last = points[points.length - 1];
+    if (tMs >= last[0]) {
+      const prev = points[points.length - 2];
+      const dxLast = last[1] - prev[1];
+      return {
+        x: last[1],
+        y: last[2],
+        vx: 0,
+        facing: dxLast < 0 ? -1 : 1,
+        onGround: true,
+        finished: true
+      };
+    }
+
+    let lo = 0;
+    let hi = points.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (points[mid][0] <= tMs) lo = mid;
+      else hi = mid;
+    }
+    const p0 = points[lo];
+    const p1 = points[lo + 1];
+    const span = Math.max(1, p1[0] - p0[0]);
+    const alpha = clamp((tMs - p0[0]) / span, 0, 1);
+    const x = p0[1] + (p1[1] - p0[1]) * alpha;
+    const y = p0[2] + (p1[2] - p0[2]) * alpha;
+    const dx = p1[1] - p0[1];
+    const dy = p1[2] - p0[2];
+    const vx = (dx / span) * 1000;
+    return {
+      x,
+      y,
+      vx,
+      facing: dx < -0.5 ? -1 : 1,
+      onGround: Math.abs(dy) < 2,
+      finished: false
+    };
+  }
+
   function startNewCampaign(startLvl = 0) {
     game.mp.active = false;
     game.mp.stockQuote = null;
     game.mp.finished = false;
     game.mp.eliminated = false;
     game.mp.ghosts = [];
+    resetSoloGhostRecording();
     game.levelIndex = startLvl;
     game.lives = 3;
     game.score = 0;
@@ -910,6 +1237,10 @@
     game.projectiles = [];
     game.powerups = [];
     game.confetti = [];
+
+    if (!game.mp.active) {
+      startLevelGhostRecording(cfg.id || (game.levelIndex + 1));
+    }
 
     document.getElementById('bossBarStrip').classList.remove('active');
     drawSparkline();
@@ -1210,6 +1541,9 @@
     // 2) Player movement, physics, tile collision (skip when spectating in MP)
     if (!(game.mp.active && (game.mp.eliminated || game.mp.finished))) {
       updatePlayer(dt);
+      if (!game.mp.active) {
+        recordSoloGhostSample(false);
+      }
     }
 
     // 3) Bump blocks animation
@@ -1312,7 +1646,7 @@
     }
 
     const baseMaxSpd = p.boostTimer > 0 ? BOOST_SPEED : MAX_SPEED;
-    const maxSpd = baseMaxSpd * getActiveRegime().speedMultiplier;
+    const maxSpd = baseMaxSpd * (getActiveMarketEvent().speedMultiplier || 1.0);
     const accel = p.onGround ? MOVE_ACCEL : AIR_ACCEL;
 
     if (moveLeft && !moveRight) {
@@ -1525,10 +1859,10 @@
       } else {
         // Already has Reinraum-Anzug: award Patent Star + Stock jump!
         SFX.patent();
-        addScore(350);
+        addScore(350, { gold: true });
         game.itemsCollected += 1;
         game.levelItems += 1;
-        adjustStock(3.50, bx, by - 14, 'PATENT!');
+        adjustStock(3.50, bx, by - 14, 'PATENT!', { gold: true });
         spawnParticles(bx, by - 10, '#fde047', 12, 140);
       }
     }
@@ -1597,6 +1931,7 @@
 
   function updateItems(dt) {
     const p = game.player;
+    const isBullrun = getActiveMarketEvent().id === 'bullrun';
     for (const it of game.world.items) {
       if (it.collected) continue;
       it.bobOffset += dt * 3.5;
@@ -1605,20 +1940,20 @@
         game.itemsCollected += 1;
         game.levelItems += 1;
         if (it.type === 'wafer') {
-          addScore(100);
-          adjustStock(0.40, it.x, it.y - 10);
+          addScore(100, { gold: true });
+          adjustStock(0.40, it.x, it.y - 10, isBullrun ? 'BULL!' : undefined, { gold: true });
           SFX.collect();
-          spawnParticles(it.x, it.y, '#38bdf8', 7, 95);
+          spawnParticles(it.x, it.y, isBullrun ? '#fde047' : '#38bdf8', isBullrun ? 10 : 7, 95);
         } else if (it.type === 'gear') {
-          addScore(150);
-          adjustStock(0.60, it.x, it.y - 10);
+          addScore(150, { gold: true });
+          adjustStock(0.60, it.x, it.y - 10, isBullrun ? 'BULL!' : undefined, { gold: true });
           SFX.collect();
-          spawnParticles(it.x, it.y, '#fb923c', 7, 95);
+          spawnParticles(it.x, it.y, isBullrun ? '#fde047' : '#fb923c', isBullrun ? 10 : 7, 95);
         } else if (it.type === 'star') {
-          addScore(400);
-          adjustStock(3.50, it.x, it.y - 12, 'PATENT!');
+          addScore(400, { gold: true });
+          adjustStock(3.50, it.x, it.y - 12, 'PATENT!', { gold: true });
           SFX.patent();
-          spawnParticles(it.x, it.y, '#fde047', 14, 140);
+          spawnParticles(it.x, it.y, '#fde047', isBullrun ? 18 : 14, 140);
         }
       }
     }
@@ -1627,7 +1962,7 @@
   function updateEnemies(dt) {
     const p = game.player;
     const prevPlayerBottom = p.y + p.h - p.vy * dt;
-    const enemySpeedMul = getActiveRegime().enemySpeedMultiplier;
+    const enemySpeedMul = getActiveMarketEvent().enemySpeedMultiplier || 1.0;
 
     for (const e of game.world.enemies) {
       if (!e.alive) {
@@ -1738,6 +2073,8 @@
 
   function updateHazards(dt) {
     const p = game.player;
+    const hazMul = getActiveMarketEvent().hazardSpeedMultiplier || 1.0;
+    const hdt = dt * hazMul;
     for (const h of game.world.hazards) {
       if (h.type === 'rock') {
         if (h.state === 'hanging') {
@@ -1746,15 +2083,15 @@
             h.timer = 0.52;
           }
         } else if (h.state === 'shaking') {
-          h.timer -= dt;
+          h.timer -= hdt;
           if (Math.random() < 0.35) spawnParticles(h.x + h.w / 2, h.y + h.h, '#94a3b8', 1, 40);
           if (h.timer <= 0) {
             h.state = 'falling';
             h.vy = 40;
           }
         } else if (h.state === 'falling') {
-          h.vy = Math.min(620, h.vy + 1150 * dt);
-          h.y += h.vy * dt;
+          h.vy = Math.min(620, h.vy + 1150 * hdt);
+          h.y += h.vy * hdt;
           if (!p.dead && p.boostTimer <= 0 && rectOverlap(p.x + 3, p.y + 3, p.w - 6, p.h - 6, h.x + 2, h.y + 2, h.w - 4, h.h - 4)) {
             damagePlayer();
             h.state = 'broken';
@@ -1769,7 +2106,7 @@
           }
         }
       } else if (h.type === 'steam') {
-        h.timer = (h.timer + dt) % 3.0;
+        h.timer = (h.timer + hdt) % 3.0;
         const active = h.timer >= 2.0;
         if (active && !p.dead && p.boostTimer <= 0) {
           if (rectOverlap(p.x + 3, p.y + 3, p.w - 6, p.h - 6, h.x + 4, h.y - h.activeHeight, h.w - 8, h.activeHeight)) {
@@ -1777,7 +2114,7 @@
           }
         }
       } else if (h.type === 'arm') {
-        h.timer += dt;
+        h.timer += hdt;
         h.angle = Math.sin(h.timer * 2.1) * 1.15;
         const tipX = h.pivotX + Math.sin(h.angle) * h.length;
         const tipY = h.pivotY - Math.cos(h.angle) * h.length;
@@ -1787,7 +2124,7 @@
           }
         }
       } else if (h.type === 'laser') {
-        h.timer = (h.timer + dt) % 3.0;
+        h.timer = (h.timer + hdt) % 3.0;
         const active = h.timer >= 1.95;
         if (active && !p.dead && p.boostTimer <= 0) {
           if (rectOverlap(p.x + 3, p.y + 3, p.w - 6, p.h - 6, h.x, h.y, h.w, h.h)) {
@@ -1857,9 +2194,11 @@
 
     if (b.invuln > 0) b.invuln = Math.max(0, b.invuln - dt);
     b.animTime += dt;
+    const ev = getActiveMarketEvent();
+    const riskMul = ev.riskMultiplier > 1 ? ev.riskMultiplier : 1.0;
 
     const enraged = b.hp <= 2;
-    const targetSpeed = enraged ? 135 : 95;
+    const targetSpeed = (enraged ? 135 : 95) * (ev.enemySpeedMultiplier || 1.0);
     if (Math.abs(b.vx) !== targetSpeed) {
       b.vx = (Math.sign(b.vx) || -1) * targetSpeed;
     }
@@ -1878,14 +2217,14 @@
     }
 
     // Jump attack
-    b.jumpTimer -= dt;
+    b.jumpTimer -= dt * riskMul;
     if (b.jumpTimer <= 0 && b.y >= floorY - 1) {
       b.vy = enraged ? -520 : -440;
       b.jumpTimer = enraged ? 1.85 : 2.7;
     }
 
     // Throw red short-candle toward player
-    b.throwTimer -= dt;
+    b.throwTimer -= dt * riskMul;
     if (b.throwTimer <= 0) {
       b.throwTimer = enraged ? 1.55 : 2.15;
       const dir = p.x < b.x ? -1 : 1;
@@ -1895,7 +2234,7 @@
         y: b.y + 22,
         w: 22,
         h: 12,
-        vx: dir * (enraged ? 245 : 200),
+        vx: dir * (enraged ? 245 : 200) * riskMul,
         vy: 0,
         life: 3.0
       });
@@ -1903,7 +2242,7 @@
 
     // Phase 2: falling short candles with warning arrows
     if (enraged) {
-      b.candleRainTimer -= dt;
+      b.candleRainTimer -= dt * riskMul;
       if (b.candleRainTimer <= 0) {
         b.candleRainTimer = 2.6;
         for (let k = 0; k < 2; k++) {
@@ -1995,6 +2334,7 @@
     if (game.levelIndex < 3) {
       const g = game.world.goal;
       if (p.x + p.w >= g.x + 6) {
+        recordSoloGhostSample(true);
         game.levelClearedFlag = true;
         game.clearAnimTimer = 1.05;
         SFX.levelClear();
@@ -2005,6 +2345,7 @@
       const bellX = 111 * TILE;
       const bellY = 12 * TILE - 76;
       if (rectOverlap(p.x, p.y, p.w, p.h, bellX - 24, bellY - 24, 48, 56)) {
+        recordSoloGhostSample(true);
         game.bellRung = true;
         game.victoryDelay = 1.65;
         SFX.exchangeBell();
@@ -2052,6 +2393,9 @@
   function loseLife() {
     const p = game.player;
     if (p.dead) return;
+    if (!game.mp.active) {
+      recordSoloGhostSample(true);
+    }
     p.dead = true;
     SFX.damage();
 
@@ -2241,6 +2585,8 @@
   }
 
   function openGameOver() {
+    recordSoloGhostSample(true);
+    game.soloGhostReplayCache = buildCompactSoloGhostReplay();
     SFX.gameOver();
     saveRecords();
     document.getElementById('goLevel').textContent = `Level ${game.levelIndex + 1} · ${LEVEL_CONFIGS[game.levelIndex].shortName}`;
@@ -2248,11 +2594,19 @@
     document.getElementById('goScore').textContent = String(game.score);
     setMode('gameover');
     window.dispatchEvent(new CustomEvent('besigame:soloend', {
-      detail: { score: game.score, stockPrice: game.stockPrice, level: game.levelIndex + 1, victory: false }
+      detail: {
+        score: game.score,
+        stockPrice: game.stockPrice,
+        level: game.levelIndex + 1,
+        victory: false,
+        skin: game.playerSkin
+      }
     }));
   }
 
   function openVictoryScreen() {
+    recordSoloGhostSample(true);
+    game.soloGhostReplayCache = buildCompactSoloGhostReplay();
     saveRecords();
     const basePrice = game.runStartPrice || START_PRICE;
     const totalPct = ((game.stockPrice - basePrice) / basePrice) * 100;
@@ -2282,7 +2636,13 @@
 
     setMode('victory');
     window.dispatchEvent(new CustomEvent('besigame:soloend', {
-      detail: { score: game.score, stockPrice: game.stockPrice, level: game.levelIndex + 1, victory: true }
+      detail: {
+        score: game.score,
+        stockPrice: game.stockPrice,
+        level: game.levelIndex + 1,
+        victory: true,
+        skin: game.playerSkin
+      }
     }));
     animateCandlestickChart(victoryCtx, victoryCanvas, [], game.candles, false);
   }
@@ -2396,8 +2756,37 @@
 
     const pauseBtn = document.getElementById('btnPause');
     const restartBtn = document.getElementById('btnRestart');
+    const ghostBtn = document.getElementById('btnGhostToggle');
     if (pauseBtn) pauseBtn.style.display = game.mp.active ? 'none' : '';
     if (restartBtn) restartBtn.style.display = game.mp.active ? 'none' : '';
+    if (ghostBtn) {
+      ghostBtn.style.display = game.mp.active ? 'none' : '';
+      ghostBtn.classList.toggle('active', game.soloGhostEnabled);
+      ghostBtn.setAttribute('aria-pressed', String(game.soloGhostEnabled));
+      const topG = game.soloTopGhost;
+      ghostBtn.title = topG
+        ? `#1 Solo-Ghost (${topG.name} · ${topG.score} Pkt) ${game.soloGhostEnabled ? 'ausblenden' : 'einblenden'} (G)`
+        : `Solo-Ghost ${game.soloGhostEnabled ? 'aktiv' : 'aus'} (noch kein #1 Ghost gespeichert) (G)`;
+    }
+
+    const marketBadge = document.getElementById('badgeMarketEvent');
+    if (marketBadge) {
+      const ev = getActiveMarketEvent();
+      marketBadge.className = 'badge-market ' + ev.id;
+      if (!isLiveSyncOn()) {
+        marketBadge.textContent = '📊 SEITWÄRTS (AUS)';
+        marketBadge.title = 'Live-Sync deaktiviert – Seitwärtsmarkt (1,0×)';
+      } else if (ev.id === 'bullrun') {
+        marketBadge.textContent = '🐂 BULLRUN · 1,5× GOLD';
+        marketBadge.title = ev.summary || 'Bullrun-Modus';
+      } else if (ev.id === 'crash') {
+        marketBadge.textContent = '📉 CRASH · 1,5× PKT · RISIKO↑';
+        marketBadge.title = ev.summary || 'Crash-Challenge';
+      } else {
+        marketBadge.textContent = '📊 SEITWÄRTS · 1,0×';
+        marketBadge.title = ev.summary || 'Seitwärtsmarkt';
+      }
+    }
 
     // Lives hearts SVG
     const livesBox = document.getElementById('hudLives');
@@ -2463,6 +2852,7 @@
     drawEnemies(nowSec);
     drawProjectiles(nowSec);
     if (game.boss) drawBoss(nowSec);
+    drawSoloGhost(nowSec);
     drawGhosts(nowSec);
     drawPlayer(nowSec);
     drawParticlesAndPopups();
@@ -2776,10 +3166,17 @@
   }
 
   function drawItems(now) {
+    const isBullrun = getActiveMarketEvent().id === 'bullrun';
     for (const it of game.world.items) {
       if (it.collected) continue;
       const y = it.y + Math.sin(it.bobOffset) * 3.5;
       const x = it.x;
+      if (isBullrun) {
+        ctx.fillStyle = `rgba(250, 204, 21, ${0.22 + Math.sin(now * 6 + it.bobOffset) * 0.08})`;
+        ctx.beginPath();
+        ctx.arc(x, y, 15, 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (it.type === 'wafer') {
         // Shining Silicon Wafer
         ctx.fillStyle = '#0284c7';
@@ -3154,7 +3551,8 @@
     ctx.fillRect(x + b.w - 24, y + 58, 14, 6);
   }
 
-  function drawEngineerSprite(x, y, w, h, facing, big, boostActive, onGround, vx, animTime, accentColor, soloDefault, now) {
+  function drawEngineerSprite(x, y, w, h, facing, big, boostActive, onGround, vx, animTime, accentColor, soloDefault, now, skinId = 'classic') {
+    const skin = window.BesiSkins ? window.BesiSkins.sanitizeSkin(skinId, 'classic') : 'classic';
     if (boostActive) {
       const hue = Math.floor((now * 360) % 360);
       ctx.fillStyle = `hsla(${hue}, 95%, 60%, 0.34)`;
@@ -3164,28 +3562,183 @@
     }
 
     const legShift = onGround && Math.abs(vx) > 20 ? Math.sin(animTime * 14) * 3 : 0;
-    const suitStripe = soloDefault ? '#0284c7' : accentColor;
-    const bootCol = soloDefault ? '#0ea5e9' : accentColor;
-    const overallCol = soloDefault ? '#1d4ed8' : accentColor;
-    const capCol = soloDefault ? '#0ea5e9' : accentColor;
+    const teamColor = soloDefault ? '#0ea5e9' : accentColor;
+
+    // Flowing emerald/gold cape for ATH-Legende
+    if (skin === 'bear_hunter') {
+      const flutter = Math.sin(now * 9 + animTime * 4) * 2.5;
+      const capeStart = facing > 0 ? x + 3 : x + w - 3;
+      const capeBack = facing > 0 ? x - 7 : x + w + 7;
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath();
+      ctx.moveTo(capeStart, y + (big ? 16 : 14));
+      ctx.lineTo(capeBack, y + h - 5 + flutter);
+      ctx.lineTo(capeStart, y + h - 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(facing > 0 ? capeBack : capeBack - 3, y + h - 7 + flutter, 3, 3);
+    }
 
     if (big) {
-      // Reinraum-Anzug BESI Engineer (24 x 44)
-      ctx.fillStyle = '#f8fafc';
+      // Reinraum-Anzug (24 x 44) styled per skin
+      const bodyCol = skin === 'cyber_wafer' ? '#0f172a' : skin === 'gold_bull' ? '#fef9c3' : skin === 'bear_hunter' ? '#ecfdf5' : '#f8fafc';
+      const stripeCol = skin === 'cleanroom_pro'
+        ? (soloDefault ? '#06b6d4' : accentColor)
+        : skin === 'gold_bull'
+          ? (soloDefault ? '#eab308' : accentColor)
+          : skin === 'cyber_wafer'
+            ? '#c026d3'
+            : skin === 'bear_hunter'
+              ? (soloDefault ? '#16a34a' : accentColor)
+              : (soloDefault ? '#0284c7' : accentColor);
+      const bootCol = skin === 'cyber_wafer' ? '#22d3ee' : skin === 'gold_bull' ? '#b45309' : (soloDefault ? '#0ea5e9' : accentColor);
+
+      ctx.fillStyle = bodyCol;
       ctx.fillRect(x + 3, y + 16, 18, 20);
-      ctx.fillStyle = suitStripe;
+      ctx.fillStyle = stripeCol;
       ctx.fillRect(x + 4, y + 20, 16, 6);
+      if (skin === 'cyber_wafer') {
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(x + 5, y + 17, 14, 2);
+        ctx.fillRect(x + 11, y + 18, 2, 14);
+      } else if (skin === 'bear_hunter') {
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x + 9, y + 20, 6, 6);
+      }
+
       ctx.fillStyle = bootCol;
       ctx.fillRect(x + 3, y + 36, 8, 8 + (legShift > 0 ? 0 : -2));
       ctx.fillRect(x + 13, y + 36, 8, 8 + (legShift > 0 ? -2 : 0));
-      ctx.fillStyle = '#f8fafc';
+
+      ctx.fillStyle = bodyCol;
       ctx.fillRect(x + 2, y, 20, 16);
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = skin === 'cyber_wafer' ? '#22d3ee' : skin === 'gold_bull' ? '#f59e0b' : '#38bdf8';
       ctx.fillRect(facing > 0 ? x + 8 : x + 3, y + 4, 13, 8);
-      ctx.fillStyle = '#bae6fd';
+      ctx.fillStyle = skin === 'cyber_wafer' ? '#f0abfc' : '#bae6fd';
       ctx.fillRect(facing > 0 ? x + 10 : x + 5, y + 5, 6, 3);
+
+      // Headgear accessories in suit mode
+      if (skin === 'gold_bull') {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(x + 1, y - 5, 4, 6);
+        ctx.fillRect(x + 19, y - 5, 4, 6);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(x, y - 7, 3, 3);
+        ctx.fillRect(x + 21, y - 7, 3, 3);
+      } else if (skin === 'bear_hunter') {
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x + 4, y - 5, 16, 5);
+        ctx.fillRect(x + 4, y - 8, 3, 3);
+        ctx.fillRect(x + 10, y - 9, 4, 4);
+        ctx.fillRect(x + 17, y - 8, 3, 3);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(x + 11, y - 5, 2, 3);
+      } else if (skin === 'cleanroom_pro') {
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(x + 4, y - 1, 16, 2);
+      }
+      if (!soloDefault && skin !== 'classic') {
+        ctx.fillStyle = teamColor;
+        ctx.fillRect(x + 4, y + 14, 16, 2);
+      }
+      return;
+    }
+
+    // Normal size (24 x 32) per skin
+    if (skin === 'cleanroom_pro') {
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = soloDefault ? '#06b6d4' : accentColor;
+      ctx.fillRect(x + 4, y + 18, 16, 4);
+      ctx.fillRect(x + 10, y + 16, 4, 8);
+      ctx.fillStyle = '#0e7490';
+      ctx.fillRect(x + 4, y + 26, 7, 6 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 6 + (legShift > 0 ? -2 : 0));
+      // Full-visor ISO-1 helmet
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(x + 3, y + 1, 18, 14);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(facing > 0 ? x + 8 : x + 4, y + 5, 12, 6);
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(facing > 0 ? x + 10 : x + 5, y + 6, 9, 3);
+    } else if (skin === 'gold_bull') {
+      // Dark trader blazer + gold tie
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x + 9, y + 15, 6, 4);
+      ctx.fillStyle = soloDefault ? '#facc15' : accentColor;
+      ctx.fillRect(x + 11, y + 17, 2, 7);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(x + 4, y + 24, 16, 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x + 4, y + 26, 7, 6 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 6 + (legShift > 0 ? -2 : 0));
+      // Face + golden horns
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(x + 5, y + 6, 14, 9);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(facing > 0 ? x + 15 : x + 7, y + 9, 3, 3);
+      ctx.fillStyle = soloDefault ? '#d97706' : accentColor;
+      ctx.fillRect(x + 4, y + 2, 16, 5);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(x + 1, y - 4, 4, 7);
+      ctx.fillRect(x + 19, y - 4, 4, 7);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(x, y - 6, 3, 3);
+      ctx.fillRect(x + 21, y - 6, 3, 3);
+    } else if (skin === 'cyber_wafer') {
+      // Obsidian exo-armor + neon circuit lines
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = '#c026d3';
+      ctx.fillRect(x + 3, y + 15, 4, 5);
+      ctx.fillRect(x + 17, y + 15, 4, 5);
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(x + 8, y + 18, 8, 2);
+      ctx.fillRect(x + 11, y + 16, 2, 8);
+      // Glowing cyan hover boots
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(x + 4, y + 26, 7, 5 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 5 + (legShift > 0 ? -2 : 0));
+      ctx.fillStyle = soloDefault ? '#22d3ee' : accentColor;
+      ctx.fillRect(x + 4, y + 30, 7, 2);
+      ctx.fillRect(x + 13, y + 30, 7, 2);
+      // Neon visor helmet
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(x + 4, y + 1, 16, 14);
+      ctx.fillStyle = Math.floor(now * 6) % 2 === 0 ? '#22d3ee' : '#e879f9';
+      ctx.fillRect(facing > 0 ? x + 9 : x + 4, y + 7, 11, 4);
+      ctx.fillStyle = '#c026d3';
+      ctx.fillRect(x + 6, y, 12, 2);
+    } else if (skin === 'bear_hunter') {
+      // Emerald armor + diamond emblem + gold crown
+      ctx.fillStyle = '#064e3b';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(x + 9, y + 18, 6, 5);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(x + 11, y + 19, 2, 3);
+      ctx.fillStyle = soloDefault ? '#16a34a' : accentColor;
+      ctx.fillRect(x + 4, y + 26, 7, 6 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 6 + (legShift > 0 ? -2 : 0));
+      ctx.fillStyle = '#fcd5b5';
+      ctx.fillRect(x + 5, y + 6, 14, 9);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(facing > 0 ? x + 15 : x + 7, y + 9, 3, 3);
+      // 3-prong gold crown
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(x + 4, y + 1, 16, 5);
+      ctx.fillRect(x + 4, y - 3, 3, 4);
+      ctx.fillRect(x + 10, y - 4, 4, 5);
+      ctx.fillRect(x + 17, y - 3, 3, 4);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(x + 11, y + 1, 2, 3);
     } else {
       // Classic BESI Engineer (24 x 32)
+      const overallCol = soloDefault ? '#1d4ed8' : accentColor;
+      const capCol = soloDefault ? '#0ea5e9' : accentColor;
       ctx.fillStyle = overallCol;
       ctx.fillRect(x + 4, y + 15, 16, 11);
       ctx.fillStyle = '#0f172a';
@@ -3199,6 +3752,63 @@
       ctx.fillRect(x + 3, y, 18, 7);
       ctx.fillRect(facing > 0 ? x + 12 : x, y + 4, 12, 3);
     }
+  }
+
+  function drawSoloGhost(now) {
+    if (game.mp.active || !game.soloGhostEnabled) return;
+    const tg = game.soloTopGhost;
+    if (!tg || !tg.replay || !tg.replay.levels) return;
+    const lvlKey = String((Number(game.levelIndex) || 0) + 1);
+    const pts = tg.replay.levels[lvlKey];
+    if (!Array.isArray(pts) || pts.length < 2) return;
+
+    const tMs = Math.max(0, Math.round(game.levelTime * 1000));
+    const pose = sampleSoloGhostPosition(pts, tMs);
+    if (!pose) return;
+
+    const x = Math.round(pose.x);
+    const y = Math.round(pose.y);
+
+    ctx.save();
+    ctx.globalAlpha = pose.finished ? 0.28 : 0.48;
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+    ctx.beginPath();
+    ctx.arc(x + 12, y + 16, 18 + Math.sin(now * 5) * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    drawEngineerSprite(
+      x,
+      y,
+      24,
+      32,
+      pose.facing,
+      false,
+      false,
+      pose.onGround,
+      pose.vx,
+      now * 3,
+      '#fde047',
+      false,
+      now,
+      tg.skin || 'classic'
+    );
+    ctx.restore();
+
+    const tagText = `👻 #1 ${tg.name || 'Ghost'}`;
+    ctx.save();
+    ctx.font = '700 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const tagW = Math.min(130, Math.max(54, ctx.measureText(tagText).width + 12));
+    const tagX = x + 12;
+    const tagY = y - 10;
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+    ctx.fillRect(tagX - tagW / 2, tagY - 12, tagW, 15);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(tagX - tagW / 2, tagY - 12, tagW, 15);
+    ctx.fillStyle = '#fde047';
+    ctx.fillText(tagText, tagX, tagY - 1);
+    ctx.restore();
   }
 
   function drawGhosts(now) {
@@ -3230,7 +3840,8 @@
         g.animTime || now * 2,
         g.color || '#38bdf8',
         false,
-        now
+        now,
+        g.skin || 'classic'
       );
       ctx.restore();
 
@@ -3277,7 +3888,8 @@
       p.animTime,
       accentColor,
       useSoloPalette,
-      now
+      now,
+      game.playerSkin || 'classic'
     );
 
     if (game.mp.active) {
@@ -3358,6 +3970,9 @@
     }
     if (e.code === 'KeyM') {
       toggleMute();
+    }
+    if (e.code === 'KeyG' && !game.mp.active) {
+      setSoloGhostEnabled(!game.soloGhostEnabled);
     }
   });
 
@@ -3505,6 +4120,13 @@
     else setMode('start');
   });
   document.getElementById('btnMute').addEventListener('click', toggleMute);
+  const ghostToggleEl = document.getElementById('btnGhostToggle');
+  if (ghostToggleEl) {
+    ghostToggleEl.addEventListener('click', () => {
+      if (game.mp.active) return;
+      setSoloGhostEnabled(!game.soloGhostEnabled);
+    });
+  }
   document.getElementById('btnTouchToggle').addEventListener('click', () => {
     const tc = document.getElementById('touchControls');
     const btn = document.getElementById('btnTouchToggle');
@@ -3538,6 +4160,9 @@
     game.mp.seed = seed;
     game.mp.playerId = o.playerId || null;
     game.mp.avatarColor = o.avatarColor || '#0ea5e9';
+    if (o.skin) {
+      setPlayerSkin(o.skin);
+    }
     game.mp.stockQuote = o.stockQuote || null;
     if (o.stockQuote && window.BesiStockTracker) {
       window.BesiStockTracker.applyQuote(o.stockQuote);
@@ -3612,6 +4237,7 @@
         id: rp.id,
         name: rp.name || 'Runner',
         color: rp.color || '#38bdf8',
+        skin: window.BesiSkins ? window.BesiSkins.sanitizeSkin(rp.skin, 'classic') : 'classic',
         x: rp.x,
         y: rp.y,
         renderX: old ? old.renderX : rp.x,
@@ -3653,7 +4279,8 @@
       items: game.itemsCollected,
       stockPrice: game.stockPrice,
       progress: game.mp.finished ? 1 : progress,
-      runTimeMs: Math.round(game.levelTime * 1000)
+      runTimeMs: Math.round(game.levelTime * 1000),
+      skin: game.playerSkin || 'classic'
     };
   }
 
@@ -3664,12 +4291,33 @@
     setGhosts,
     getPlayerSnapshot,
     setLiveStock: applyLiveStockUpdate,
+    getActiveMarketEvent,
     onMpEvent(handlers) {
       game.mp.handlers = handlers || {};
     },
     setAvatarColor(color) {
       if (color) game.mp.avatarColor = color;
     },
+    getPlayerSkin() {
+      return game.playerSkin || 'classic';
+    },
+    setPlayerSkin,
+    getBestScore() {
+      return Number(records.bestScore) || 0;
+    },
+    getUnlockedSkins() {
+      return Array.isArray(records.unlockedSkins) ? [...records.unlockedSkins] : ['classic'];
+    },
+    recordExternalScore(scoreVal) {
+      return checkSkinUnlocks(scoreVal);
+    },
+    reloadSoloGhost() {
+      return fetchTopSoloGhost();
+    },
+    isSoloGhostEnabled() {
+      return Boolean(game.soloGhostEnabled);
+    },
+    setSoloGhostEnabled,
     playCountdownBeep(isGo) {
       SFX.unlock();
       SFX.countdownBeep(Boolean(isGo));
@@ -3683,7 +4331,9 @@
         score: Number(game.score) || 0,
         stockPrice: Number(game.stockPrice) || START_PRICE,
         level: (Number(game.levelIndex) || 0) + 1,
-        victory: game.mode === 'victory'
+        victory: game.mode === 'victory',
+        skin: game.playerSkin || 'classic',
+        ghost: game.soloGhostReplayCache || buildCompactSoloGhostReplay()
       };
     },
     startSolo(levelIdx) {
@@ -3715,6 +4365,7 @@
   updateRecordDisplays();
   loadLevel(0, false);
   setMode('start');
+  fetchTopSoloGhost();
   if (window.BesiStockTracker) {
     window.BesiStockTracker.subscribe((quote) => {
       applyLiveStockUpdate(quote);

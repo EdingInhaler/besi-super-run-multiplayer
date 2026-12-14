@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { VALID_SKIN_IDS, sanitizeSkin } = require('../public/skins');
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const AVATAR_COLORS = [
@@ -15,6 +16,11 @@ const AVATAR_COLORS = [
 ];
 const VALID_MODES = ['last_standing', 'points_race'];
 const VALID_THEMES = [0, 1, 2, 3];
+const VALID_SKINS = VALID_SKIN_IDS;
+const MAX_GHOST_BYTES = 32 * 1024;
+const MIN_GHOST_POINTS = 2;
+const MAX_GHOST_POINTS = 1500;
+const VALID_GHOST_LEVEL_KEYS = ['1', '2', '3', '4'];
 
 function generateRoomCode() {
   let code = '';
@@ -96,7 +102,142 @@ function validateStatePayload(msg) {
     stockPrice: Math.round(clampFinite(msg.stockPrice, 0, 99999, 50) * 100) / 100,
     progress: Math.round(clampFinite(msg.progress, 0, 1, 0) * 10000) / 10000,
     seq: clampInt(msg.seq, 0, 1000000000, 0),
-    runTimeMs: msg.runTimeMs !== undefined ? clampInt(msg.runTimeMs, 0, 3600000, 0) : null
+    runTimeMs: msg.runTimeMs !== undefined ? clampInt(msg.runTimeMs, 0, 3600000, 0) : null,
+    skin: typeof msg.skin === 'string' ? sanitizeSkin(msg.skin, null) : null
+  };
+}
+
+function validateGhostReplay(rawGhost, fallbackLevel = 1) {
+  if (!rawGhost || typeof rawGhost !== 'object' || Array.isArray(rawGhost)) {
+    return { ok: false, code: 'INVALID_FORMAT', error: 'Ghost-Replay muss ein gültiges Objekt sein.' };
+  }
+
+  let rawJson;
+  try {
+    rawJson = JSON.stringify(rawGhost);
+  } catch (_) {
+    return { ok: false, code: 'INVALID_FORMAT', error: 'Ghost-Replay konnte nicht serialisiert werden.' };
+  }
+
+  if (typeof rawJson !== 'string' || Buffer.byteLength(rawJson, 'utf8') > MAX_GHOST_BYTES) {
+    return { ok: false, code: 'TOO_LARGE', error: 'Ghost-Replay überschreitet das 32-KB-Limit.' };
+  }
+
+  if (rawGhost.v !== undefined && rawGhost.v !== 1) {
+    return { ok: false, code: 'INVALID_FORMAT', error: 'Nicht unterstützte Ghost-Replay-Version.' };
+  }
+
+  let sourceLevels = null;
+  if (rawGhost.levels !== undefined) {
+    if (!rawGhost.levels || typeof rawGhost.levels !== 'object' || Array.isArray(rawGhost.levels)) {
+      return { ok: false, code: 'INVALID_FORMAT', error: 'Ghost-Replay levels muss ein Objekt sein.' };
+    }
+    sourceLevels = rawGhost.levels;
+  } else if (Array.isArray(rawGhost.points)) {
+    let lvlNum = fallbackLevel;
+    if (rawGhost.level !== undefined) {
+      if (typeof rawGhost.level !== 'number' || !Number.isInteger(rawGhost.level) || rawGhost.level < 1 || rawGhost.level > 4) {
+        return { ok: false, code: 'INVALID_FORMAT', error: 'Ungültiges Ghost-Level (1–4 erforderlich).' };
+      }
+      lvlNum = rawGhost.level;
+    } else {
+      lvlNum = clampInt(fallbackLevel, 1, 4, 1);
+    }
+    sourceLevels = { [String(lvlNum)]: rawGhost.points };
+  } else {
+    return { ok: false, code: 'INVALID_FORMAT', error: 'Ghost-Replay benötigt levels oder points.' };
+  }
+
+  const keys = Object.keys(sourceLevels);
+  if (keys.length === 0) {
+    return { ok: false, code: 'TOO_FEW_POINTS', error: 'Ghost-Replay enthält keine Level-Daten.' };
+  }
+
+  const normalizedLevels = {};
+  let totalPoints = 0;
+
+  for (const key of keys) {
+    if (!VALID_GHOST_LEVEL_KEYS.includes(key)) {
+      return { ok: false, code: 'INVALID_LEVEL', error: `Ungültiger Ghost-Level-Schlüssel: ${key}` };
+    }
+    const pts = sourceLevels[key];
+    if (!Array.isArray(pts)) {
+      return { ok: false, code: 'INVALID_FORMAT', error: `Ghost-Punkte für Level ${key} müssen ein Array sein.` };
+    }
+    if (pts.length === 1) {
+      return { ok: false, code: 'TOO_FEW_POINTS', error: 'Ghost-Level benötigt mindestens 2 Punkte.' };
+    }
+    if (pts.length === 0) {
+      continue;
+    }
+
+    const cleanPts = [];
+    let prevT = -1;
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      let t;
+      let x;
+      let y;
+      if (Array.isArray(pt) && pt.length === 3) {
+        t = pt[0];
+        x = pt[1];
+        y = pt[2];
+      } else if (pt && typeof pt === 'object' && !Array.isArray(pt)) {
+        t = pt.t;
+        x = pt.x;
+        y = pt.y;
+      } else {
+        return { ok: false, code: 'INVALID_POINT', error: 'Ungültiges Ghost-Punktformat.' };
+      }
+
+      if (
+        typeof t !== 'number' || !Number.isFinite(t) ||
+        typeof x !== 'number' || !Number.isFinite(x) ||
+        typeof y !== 'number' || !Number.isFinite(y)
+      ) {
+        return { ok: false, code: 'INVALID_POINT', error: 'Ghost-Koordinaten müssen endliche Zahlen sein.' };
+      }
+
+      if (t < 0 || t > 3600000 || x < 0 || x > 6000 || y < -200 || y > 700) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Ghost-Koordinaten außerhalb des gültigen Bereichs.' };
+      }
+
+      const nt = Math.round(t);
+      const nx = Math.round(x);
+      const ny = Math.round(y);
+
+      if (nt < prevT) {
+        return { ok: false, code: 'NON_MONOTONIC', error: 'Ghost-Zeitstempel müssen aufsteigend sein.' };
+      }
+      prevT = nt;
+      cleanPts.push([nt, nx, ny]);
+      totalPoints += 1;
+
+      if (totalPoints > MAX_GHOST_POINTS) {
+        return { ok: false, code: 'TOO_MANY_POINTS', error: `Ghost-Replay überschreitet ${MAX_GHOST_POINTS} Punkte.` };
+      }
+    }
+
+    normalizedLevels[key] = cleanPts;
+  }
+
+  if (totalPoints < MIN_GHOST_POINTS) {
+    return { ok: false, code: 'TOO_FEW_POINTS', error: 'Ghost-Replay benötigt mindestens 2 gültige Punkte.' };
+  }
+
+  const replay = { v: 1, levels: normalizedLevels };
+  const json = JSON.stringify(replay);
+  const byteSize = Buffer.byteLength(json, 'utf8');
+  if (byteSize > MAX_GHOST_BYTES) {
+    return { ok: false, code: 'TOO_LARGE', error: 'Ghost-Replay überschreitet das 32-KB-Limit.' };
+  }
+
+  return {
+    ok: true,
+    replay,
+    json,
+    byteSize,
+    pointCount: totalPoints
   };
 }
 
@@ -213,12 +354,18 @@ module.exports = {
   AVATAR_COLORS,
   VALID_MODES,
   VALID_THEMES,
+  VALID_SKINS,
+  MAX_GHOST_BYTES,
+  MIN_GHOST_POINTS,
+  MAX_GHOST_POINTS,
   generateRoomCode,
   normalizeRoomCode,
   formatRoomCode,
   sanitizeNickname,
   sanitizeColor,
+  sanitizeSkin,
   validateStatePayload,
+  validateGhostReplay,
   TokenBucket,
   createIpCounter,
   getClientIp,

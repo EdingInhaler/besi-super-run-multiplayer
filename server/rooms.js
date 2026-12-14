@@ -10,6 +10,7 @@ const {
   formatRoomCode,
   sanitizeNickname,
   sanitizeColor,
+  sanitizeSkin,
   validateStatePayload
 } = require('./security');
 
@@ -67,7 +68,7 @@ class RoomManager {
     return AVATAR_COLORS[room.players.size % AVATAR_COLORS.length];
   }
 
-  _createPlayer(socket, name, color) {
+  _createPlayer(socket, name, color, skin) {
     const id = `p${this.nextPlayerSeq++}_${crypto.randomBytes(3).toString('hex')}`;
     const initialQuote = this.getStockQuote ? this.getStockQuote() : null;
     const startPrice = initialQuote && typeof initialQuote.price === 'number' ? initialQuote.price : 50;
@@ -76,6 +77,7 @@ class RoomManager {
       socket,
       name: sanitizeNickname(name, `Runner-${id.slice(1, 3).toUpperCase()}`),
       color,
+      skin: sanitizeSkin(skin, 'classic'),
       ready: false,
       joinedAt: Date.now(),
       x: 72,
@@ -125,6 +127,7 @@ class RoomManager {
       id: p.id,
       name: p.name,
       color: p.color,
+      skin: p.skin,
       ready: p.ready,
       isHost: p.id === room.hostId,
       alive: p.alive,
@@ -152,7 +155,7 @@ class RoomManager {
     };
   }
 
-  createRoom(socket, { name, color, mode, theme, isPublic } = {}) {
+  createRoom(socket, { name, color, skin, mode, theme, isPublic } = {}) {
     this.removeSocket(socket, 'switched_room');
 
     if (this.rooms.size >= this.maxRooms) {
@@ -185,7 +188,7 @@ class RoomManager {
     };
 
     const playerColor = sanitizeColor(color, 0);
-    const host = this._createPlayer(socket, name, playerColor);
+    const host = this._createPlayer(socket, name, playerColor, skin);
     host.ready = true;
 
     room.hostId = host.id;
@@ -202,7 +205,7 @@ class RoomManager {
     return { ok: true, code, playerId: host.id, room };
   }
 
-  joinRoom(socket, { code, name, color } = {}) {
+  joinRoom(socket, { code, name, color, skin } = {}) {
     const normalized = normalizeRoomCode(code);
     if (!normalized) {
       return { ok: false, error: 'Ungültiger Freundschaftscode (z. B. K7P-4M9).' };
@@ -224,7 +227,7 @@ class RoomManager {
     this.removeSocket(socket, 'switched_room');
 
     const chosenColor = color ? sanitizeColor(color, room.players.size) : this._pickDefaultColor(room);
-    const player = this._createPlayer(socket, name, chosenColor);
+    const player = this._createPlayer(socket, name, chosenColor, skin);
     player.ready = false;
 
     room.players.set(player.id, player);
@@ -250,20 +253,21 @@ class RoomManager {
     return { ok: true, code: room.code, playerId: player.id, room };
   }
 
-  quickMatch(socket, { name, color, mode, theme } = {}) {
+  quickMatch(socket, { name, color, skin, mode, theme } = {}) {
     const current = this._getMembership(socket);
     const currentCode = current ? current.room.code : null;
 
     for (const room of this.rooms.values()) {
       if (room.code === currentCode) continue;
       if (room.isPublic && room.status === 'lobby' && room.players.size < this.maxPlayers) {
-        return this.joinRoom(socket, { code: room.code, name, color });
+        return this.joinRoom(socket, { code: room.code, name, color, skin });
       }
     }
 
     const created = this.createRoom(socket, {
       name,
       color,
+      skin,
       mode,
       theme,
       isPublic: true
@@ -312,7 +316,7 @@ class RoomManager {
     return { room, player };
   }
 
-  updateProfile(socket, { name, color } = {}) {
+  updateProfile(socket, { name, color, skin } = {}) {
     const mem = this._getMembership(socket);
     if (!mem) return { ok: false, error: 'Nicht in einem Raum.' };
     const { room, player } = mem;
@@ -325,6 +329,9 @@ class RoomManager {
     }
     if (typeof color === 'string') {
       player.color = sanitizeColor(color, 0);
+    }
+    if (typeof skin === 'string') {
+      player.skin = sanitizeSkin(skin, player.skin);
     }
     room.lastActivity = Date.now();
 
@@ -493,6 +500,7 @@ class RoomManager {
       id: p.id,
       name: p.name,
       color: p.color,
+      skin: p.skin,
       x: p.x,
       y: p.y,
       vx: p.vx,
@@ -546,6 +554,9 @@ class RoomManager {
     player.stockPrice = valid.stockPrice;
     player.score = Math.max(player.score, valid.score);
     player.progress = Math.max(player.progress, valid.progress);
+    if (valid.skin) {
+      player.skin = valid.skin;
+    }
     room.lastActivity = Date.now();
 
     if (room.mode === 'last_standing') {
@@ -726,6 +737,7 @@ class RoomManager {
       id: p.id,
       name: p.name,
       color: p.color,
+      skin: p.skin,
       alive: p.alive,
       eliminated: p.eliminated,
       finished: p.finished,

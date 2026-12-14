@@ -154,6 +154,7 @@ function createAppServer(options = {}) {
               name: entry.name,
               score: entry.score,
               stockPrice: entry.stockPrice,
+              skin: entry.skin,
               meta: `#${entry.rank} (${meta})`
             });
           } catch (_) {}
@@ -231,6 +232,26 @@ function createAppServer(options = {}) {
       return;
     }
 
+    if (reqUrl.pathname === '/api/ghost/solo') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+      if (req.method === 'HEAD') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
+          'CDN-Cache-Control': 'no-store',
+          'Cloudflare-CDN-Cache-Control': 'no-store'
+        });
+        res.end();
+        return;
+      }
+      sendJson(res, 200, { ok: true, ghost: leaderboard.getTopSoloGhost() });
+      return;
+    }
+
     if (reqUrl.pathname === '/api/leaderboard/solo') {
       if (req.method !== 'POST') {
         res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -244,7 +265,7 @@ function createAppServer(options = {}) {
       }
       let body;
       try {
-        body = await readJsonBody(req, 1024);
+        body = await readJsonBody(req, 40 * 1024);
       } catch (err) {
         sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
         return;
@@ -256,10 +277,13 @@ function createAppServer(options = {}) {
         name: sanitizeNickname(body.name, 'BESI-Ing'),
         score: Number(body.score),
         stockPrice: Number(body.stockPrice),
+        level: lvlNum,
+        skin: body.skin,
+        ghost: body.ghost,
         meta
       });
       if (!result.ok) {
-        sendJson(res, 400, { ok: false, error: result.error });
+        sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
         return;
       }
       sendJson(res, 201, result);

@@ -694,4 +694,397 @@ test('Quick Match, private room isolation, maxRooms cap, and strict WS Origin ch
   }
 });
 
+test('Börsen-Live-Events: Schwellenwerte (+1,5% Bullrun / -1,5% Crash / Seitwärts), /api/besi-stock & WS stock_quote', async () => {
+  const { computeMarketEvent } = require('../server/stock-tracker');
+
+  // Threshold unit assertions
+  const bullAtBoundary = computeMarketEvent(1.5);
+  assert.equal(bullAtBoundary.id, 'bullrun');
+  assert.equal(bullAtBoundary.goldBonusMultiplier, 1.5);
+  assert.equal(bullAtBoundary.badge, 'BULLRUN-MODUS');
+
+  const bullHigh = computeMarketEvent(3.25);
+  assert.equal(bullHigh.id, 'bullrun');
+  assert.equal(bullHigh.goldBonusMultiplier, 1.5);
+
+  const crashAtBoundary = computeMarketEvent(-1.5);
+  assert.equal(crashAtBoundary.id, 'crash');
+  assert.equal(crashAtBoundary.scoreMultiplier, 1.5);
+  assert.equal(crashAtBoundary.dipMultiplier, 1.25);
+  assert.equal(crashAtBoundary.badge, 'CRASH-CHALLENGE');
+
+  const crashDeep = computeMarketEvent(-4.2);
+  assert.equal(crashDeep.id, 'crash');
+  assert.equal(crashDeep.scoreMultiplier, 1.5);
+
+  for (const pct of [1.49, 0.2, 0, -0.5, -1.49, Number.NaN, null, undefined]) {
+    const sw = computeMarketEvent(pct);
+    assert.equal(sw.id, 'sideways');
+    assert.equal(sw.goldBonusMultiplier, 1);
+    assert.equal(sw.scoreMultiplier, 1);
+    assert.equal(sw.badge, 'SEITWÄRTSMARKT');
+  }
+
+  // Mutable mocked Yahoo Finance feed driving HTTP + WS broadcasts
+  let currentPrice = 102.0; // +2.0% -> bullrun
+  const prevClose = 100.0;
+  const app = createAppServer({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    stockAutoStart: false,
+    stockFetcher: async () => ({
+      chart: {
+        result: [
+          {
+            meta: {
+              symbol: 'BESI.AS',
+              currency: 'EUR',
+              exchangeName: 'AMS',
+              regularMarketPrice: currentPrice,
+              chartPreviousClose: prevClose,
+              regularMarketDayHigh: Math.max(currentPrice, prevClose),
+              regularMarketDayLow: Math.min(currentPrice, prevClose),
+              regularMarketVolume: 120000,
+              regularMarketTime: 1797007000
+            },
+            indicators: { quote: [{ close: [prevClose, currentPrice] }] }
+          }
+        ]
+      }
+    })
+  });
+
+  const port = await app.listen();
+  let cli;
+  try {
+    await app.stockTracker.refresh(true);
+    const bullRes = await fetch(`http://127.0.0.1:${port}/api/besi-stock`);
+    assert.equal(bullRes.status, 200);
+    const bullQuote = await bullRes.json();
+    assert.equal(bullQuote.changePercent, 2);
+    assert.equal(bullQuote.liveEvent.id, 'bullrun');
+    assert.equal(bullQuote.liveEvent.goldBonusMultiplier, 1.5);
+
+    cli = await createWsHelper(`ws://127.0.0.1:${port}/ws`);
+    const wsBull = await cli.waitFor((m) => m.type === 'stock_quote');
+    assert.equal(wsBull.quote.liveEvent.id, 'bullrun');
+
+    // Switch feed to Crash (-2.5%)
+    currentPrice = 97.5;
+    await app.stockTracker.refresh(true);
+    const wsCrash = await cli.waitFor(
+      (m) => m.type === 'stock_quote' && m.quote.liveEvent && m.quote.liveEvent.id === 'crash'
+    );
+    assert.equal(wsCrash.quote.liveEvent.scoreMultiplier, 1.5);
+
+    const crashRes = await fetch(`http://127.0.0.1:${port}/api/besi-stock`);
+    const crashQuote = await crashRes.json();
+    assert.equal(crashQuote.liveEvent.id, 'crash');
+
+    // Switch feed to Sideways (+0.5%)
+    currentPrice = 100.5;
+    await app.stockTracker.refresh(true);
+    const sideRes = await fetch(`http://127.0.0.1:${port}/api/besi-stock`);
+    const sideQuote = await sideRes.json();
+    assert.equal(sideQuote.liveEvent.id, 'sideways');
+  } finally {
+    if (cli) await cli.close();
+    await app.close();
+  }
+});
+
+test('Ghost-Replay Validierung (<= 32 KB), SQLite Legacy-Migration & #1-Solo-Persistenz', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const { validateGhostReplay, MAX_GHOST_BYTES } = require('../server/security');
+
+  // Validation unit checks
+  const validMulti = validateGhostReplay({
+    v: 1,
+    levels: {
+      '1': [[0, 72, 360], [150, 120, 355]],
+      '2': [[0, 72, 360], [200, 140, 340]]
+    }
+  });
+  assert.equal(validMulti.ok, true);
+  assert.equal(validMulti.pointCount, 4);
+  assert.ok(validMulti.byteSize <= MAX_GHOST_BYTES);
+
+  const validSingle = validateGhostReplay({
+    level: 2,
+    points: [
+      { t: 0, x: 72, y: 360 },
+      { t: 150, x: 110, y: 350 }
+    ]
+  });
+  assert.equal(validSingle.ok, true);
+  assert.deepEqual(validSingle.replay.levels['2'], [[0, 72, 360], [150, 110, 350]]);
+
+  // > 32 KB payload (~34.5 KB so HTTP body stays under the 40 KB parser cap and triggers 32 KB ghost validation -> 413)
+  const oversizedPoints = Array.from({ length: 620 }, (_, i) => ({
+    t: i * 150,
+    x: 72 + (i % 500),
+    y: 360,
+    pad: 'padding_0123456789'
+  }));
+  const oversizedRes = validateGhostReplay({ level: 1, points: oversizedPoints });
+  assert.equal(oversizedRes.ok, false);
+  assert.equal(oversizedRes.code, 'TOO_LARGE');
+
+  assert.equal(validateGhostReplay({ v: 1, levels: { '1': [[200, 72, 360], [100, 90, 360]] } }).code, 'NON_MONOTONIC');
+  assert.equal(validateGhostReplay({ v: 1, levels: { '1': [[0, 99999, 360], [100, 100, 360]] } }).code, 'OUT_OF_RANGE');
+  assert.equal(validateGhostReplay({ v: 1, levels: { '1': [[0, Number.NaN, 360], [100, 80, 360]] } }).code, 'INVALID_POINT');
+  assert.equal(validateGhostReplay({ v: 1, levels: { '1': [[0, 72, 360]] } }).code, 'TOO_FEW_POINTS');
+  assert.equal(validateGhostReplay({ v: 1, levels: { '9': [[0, 72, 360], [150, 90, 360]] } }).code, 'INVALID_LEVEL');
+
+  // Legacy v1/v2 SQLite schema migration test (pre-existing highscores must survive)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'besi-v3-mig-'));
+  const dbPath = path.join(tmpDir, 'besirunner.sqlite');
+
+  const legacyDb = new DatabaseSync(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE leaderboard_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL,
+      name TEXT NOT NULL,
+      score INTEGER NOT NULL,
+      stock_price REAL NOT NULL,
+      meta TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+  legacyDb
+    .prepare('INSERT INTO leaderboard_entries (category, name, score, stock_price, meta, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('solo', 'AltMeister', 5000, 140.5, 'Kampagne ✓', 1700000000000);
+  legacyDb
+    .prepare('INSERT INTO leaderboard_entries (category, name, score, stock_price, meta, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('multiplayer', 'AltMP', 3000, 132.0, '#1 (Last Standing · 2 Sp.)', 1700000000001);
+  legacyDb.close();
+
+  const app1 = createAppServer({
+    dbPath,
+    host: '127.0.0.1',
+    port: 0,
+    stockAutoStart: false,
+    submitCapacity: 20
+  });
+  const port1 = await app1.listen();
+
+  try {
+    const lbBeforeRes = await fetch(`http://127.0.0.1:${port1}/api/leaderboard`);
+    assert.equal(lbBeforeRes.status, 200);
+    const lbBefore = await lbBeforeRes.json();
+    assert.equal(lbBefore.solo.length, 1);
+    assert.equal(lbBefore.solo[0].name, 'AltMeister');
+    assert.equal(lbBefore.solo[0].score, 5000);
+    assert.equal(lbBefore.solo[0].hasGhost, false);
+    assert.equal(lbBefore.solo[0].skin, 'classic');
+    assert.equal(lbBefore.multiplayer.length, 1);
+    assert.equal(lbBefore.multiplayer[0].name, 'AltMP');
+    assert.equal(lbBefore.multiplayer[0].score, 3000);
+
+    const ghostEmpty = await (await fetch(`http://127.0.0.1:${port1}/api/ghost/solo`)).json();
+    assert.equal(ghostEmpty.ok, true);
+    assert.equal(ghostEmpty.ghost, null);
+
+    // Lower score does NOT overwrite #1 ghost
+    const lowerRes = await fetch(`http://127.0.0.1:${port1}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Challenger',
+        score: 2000,
+        stockPrice: 138.0,
+        level: 2,
+        skin: 'cleanroom_pro',
+        ghost: { v: 1, levels: { '1': [[0, 72, 360], [150, 130, 340]] } }
+      })
+    });
+    assert.equal(lowerRes.status, 201);
+    const lowerBody = await lowerRes.json();
+    assert.equal(lowerBody.isTopSolo, false);
+    assert.equal(lowerBody.ghostSaved, false);
+
+    const ghostStillEmpty = await (await fetch(`http://127.0.0.1:${port1}/api/ghost/solo`)).json();
+    assert.equal(ghostStillEmpty.ghost, null);
+
+    // > 32 KB ghost rejected with 413
+    const tooLargeHttp = await fetch(`http://127.0.0.1:${port1}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'TooBig',
+        score: 9900,
+        stockPrice: 150,
+        level: 1,
+        ghost: { level: 1, points: oversizedPoints }
+      })
+    });
+    assert.equal(tooLargeHttp.status, 413);
+
+    // Invalid (non-monotonic) ghost rejected with 400
+    const badGhostHttp = await fetch(`http://127.0.0.1:${port1}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'BadTime',
+        score: 9900,
+        stockPrice: 150,
+        level: 1,
+        ghost: { v: 1, levels: { '1': [[300, 72, 360], [100, 120, 350]] } }
+      })
+    });
+    assert.equal(badGhostHttp.status, 400);
+
+    // New #1 score saves validated Ghost-Replay & skin
+    const recordRes = await fetch(`http://127.0.0.1:${port1}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'NeuRekord',
+        score: 9500,
+        stockPrice: 148.25,
+        level: 3,
+        victory: true,
+        skin: 'gold_bull',
+        ghost: {
+          v: 1,
+          levels: {
+            '1': [[0, 72, 360], [150, 145, 340], [300, 220, 360]],
+            '2': [[0, 72, 360], [200, 180, 320]]
+          }
+        }
+      })
+    });
+    assert.equal(recordRes.status, 201);
+    const recordBody = await recordRes.json();
+    assert.equal(recordBody.isTopSolo, true);
+    assert.equal(recordBody.ghostSaved, true);
+    assert.equal(recordBody.entry.hasGhost, true);
+    assert.equal(recordBody.entry.skin, 'gold_bull');
+  } finally {
+    await app1.close();
+  }
+
+  // Restart on migrated SQLite DB and verify persistence of old & new rows + #1 Ghost
+  const app2 = createAppServer({ dbPath, host: '127.0.0.1', port: 0, stockAutoStart: false });
+  const port2 = await app2.listen();
+  try {
+    const ghostRes = await fetch(`http://127.0.0.1:${port2}/api/ghost/solo`);
+    assert.equal(ghostRes.status, 200);
+    const ghostBody = await ghostRes.json();
+    assert.equal(ghostBody.ok, true);
+    assert.ok(ghostBody.ghost);
+    assert.equal(ghostBody.ghost.name, 'NeuRekord');
+    assert.equal(ghostBody.ghost.score, 9500);
+    assert.equal(ghostBody.ghost.skin, 'gold_bull');
+    assert.equal(ghostBody.ghost.replay.v, 1);
+    assert.equal(ghostBody.ghost.replay.levels['1'].length, 3);
+    assert.ok(ghostBody.ghost.byteSize <= MAX_GHOST_BYTES);
+
+    const lbAfter = await (await fetch(`http://127.0.0.1:${port2}/api/leaderboard`)).json();
+    assert.equal(lbAfter.solo.length, 3);
+    assert.equal(lbAfter.solo[0].name, 'NeuRekord');
+    assert.equal(lbAfter.solo[0].hasGhost, true);
+    assert.equal(lbAfter.solo[0].skin, 'gold_bull');
+    assert.equal(lbAfter.solo[1].name, 'AltMeister');
+    assert.equal(lbAfter.solo[1].score, 5000);
+    assert.equal(lbAfter.solo[1].hasGhost, false);
+    assert.equal(lbAfter.solo[2].name, 'Challenger');
+    assert.equal(lbAfter.solo[2].score, 2000);
+    assert.equal(lbAfter.multiplayer[0].name, 'AltMP');
+    assert.equal(lbAfter.multiplayer[0].score, 3000);
+  } finally {
+    await app2.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Spieler-Skins: Meilenstein-Katalog & Multiplayer Skin-Sync über Lobby, World-State & Ergebnisse', async () => {
+  const skins = require('../public/skins');
+  const { sanitizeSkin } = require('../server/security');
+
+  assert.equal(skins.SKINS.length, 5);
+  assert.deepEqual(
+    skins.SKINS.map((s) => s.unlockScore),
+    [0, 1500, 4000, 8000, 15000]
+  );
+  assert.deepEqual(skins.getUnlockedSkinIds(0), ['classic']);
+  assert.deepEqual(skins.getUnlockedSkinIds(4000), ['classic', 'cleanroom_pro', 'gold_bull']);
+  assert.deepEqual(skins.getUnlockedSkinIds(15000), skins.VALID_SKIN_IDS);
+  assert.equal(sanitizeSkin('GOLD_BULL'), 'gold_bull');
+  assert.equal(sanitizeSkin('<script>'), 'classic');
+  assert.equal(sanitizeSkin('unknown', 'cyber_wafer'), 'cyber_wafer');
+
+  const app = createAppServer({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    countdownMs: 60,
+    broadcastIntervalMs: 30,
+    finishGraceMs: 120,
+    stockAutoStart: false
+  });
+  const port = await app.listen();
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+  let host;
+  let guest;
+  try {
+    host = await createWsHelper(wsUrl);
+    guest = await createWsHelper(wsUrl);
+
+    host.send({ type: 'create_room', name: 'BulleHost', skin: 'gold_bull' });
+    const hostJoined = await host.waitFor((m) => m.type === 'room_joined');
+    assert.equal(hostJoined.room.players[0].skin, 'gold_bull');
+
+    guest.send({ type: 'join_room', code: hostJoined.room.code, name: 'Gast', skin: 'hacked_skin' });
+    const guestJoined = await guest.waitFor((m) => m.type === 'room_joined');
+    const guestObjInit = guestJoined.room.players.find((p) => p.id === guestJoined.playerId);
+    assert.equal(guestObjInit.skin, 'classic');
+
+    guest.send({ type: 'update_profile', skin: 'bear_hunter' });
+    const hostProfileUpdate = await host.waitFor(
+      (m) => m.type === 'room_update' && m.room.players.some((p) => p.id === guestJoined.playerId && p.skin === 'bear_hunter')
+    );
+    assert.equal(hostProfileUpdate.room.players.find((p) => p.id === guestJoined.playerId).skin, 'bear_hunter');
+    await guest.waitFor(
+      (m) => m.type === 'room_update' && m.room.players.some((p) => p.id === guestJoined.playerId && p.skin === 'bear_hunter')
+    );
+
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitFor((m) => m.type === 'room_update' && m.room.players.every((p) => p.ready));
+
+    host.send({ type: 'start_match' });
+    await Promise.all([
+      host.waitFor((m) => m.type === 'match_start'),
+      guest.waitFor((m) => m.type === 'match_start')
+    ]);
+
+    host.send({ type: 'state', seq: 1, x: 420, y: 310, progress: 0.45, score: 1200, skin: 'gold_bull' });
+    guest.send({ type: 'state', seq: 1, x: 390, y: 310, progress: 0.42, score: 950, skin: 'bear_hunter' });
+
+    const wsState = await guest.waitFor(
+      (m) =>
+        m.type === 'world_state' &&
+        m.players.some((p) => p.id === hostJoined.playerId && p.skin === 'gold_bull' && p.x === 420) &&
+        m.players.some((p) => p.id === guestJoined.playerId && p.skin === 'bear_hunter' && p.x === 390)
+    );
+    assert.equal(wsState.players.length, 2);
+
+    host.send({ type: 'finish', score: 2500, progress: 1.0, stockPrice: 145.5, runTimeMs: 12000 });
+    guest.send({ type: 'finish', score: 2100, progress: 0.99, stockPrice: 142.0, runTimeMs: 13200 });
+
+    const results = await host.waitFor((m) => m.type === 'match_results');
+    const hostRes = results.leaderboard.find((e) => e.id === hostJoined.playerId);
+    const guestRes = results.leaderboard.find((e) => e.id === guestJoined.playerId);
+    assert.equal(hostRes.skin, 'gold_bull');
+    assert.equal(guestRes.skin, 'bear_hunter');
+  } finally {
+    if (host) await host.close();
+    if (guest) await guest.close();
+    await app.close();
+  }
+});
+
 

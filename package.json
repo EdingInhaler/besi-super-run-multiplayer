@@ -1,6 +1,6 @@
 {
   "name": "besi-super-run-multiplayer",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "private": true,
   "description": "BESI Super Run – Online-Multiplayer & Solo Web-Plattformer für Docker + Cloudflare Tunnel",
   "engines": {
