@@ -67,6 +67,59 @@ function computeMarketRegime(changePercent) {
   };
 }
 
+function computeMarketEvent(changePercent) {
+  const pct = typeof changePercent === 'number' && Number.isFinite(changePercent) ? changePercent : 0;
+  if (pct >= 1.5) {
+    return {
+      id: 'bullrun',
+      name: 'Bullrun-Modus',
+      badge: 'BULLRUN-MODUS',
+      summary: '+50% Gold-Bonus · +15% Kurs-Boost · +6% Tempo',
+      threshold: '+1.5%',
+      goldBonusMultiplier: 1.5,
+      scoreMultiplier: 1.0,
+      riskMultiplier: 0.9,
+      gainMultiplier: 1.15,
+      dipMultiplier: 0.9,
+      speedMultiplier: 1.06,
+      enemySpeedMultiplier: 1.0,
+      hazardSpeedMultiplier: 1.0
+    };
+  }
+  if (pct <= -1.5) {
+    return {
+      id: 'crash',
+      name: 'Crash-Challenge',
+      badge: 'CRASH-CHALLENGE',
+      summary: 'Höheres Risiko (+25% Dip & schneller) · 1,5× Punkte',
+      threshold: '-1.5%',
+      goldBonusMultiplier: 1.0,
+      scoreMultiplier: 1.5,
+      riskMultiplier: 1.25,
+      gainMultiplier: 0.92,
+      dipMultiplier: 1.25,
+      speedMultiplier: 1.0,
+      enemySpeedMultiplier: 1.16,
+      hazardSpeedMultiplier: 1.18
+    };
+  }
+  return {
+    id: 'sideways',
+    name: 'Seitwärtsmarkt',
+    badge: 'SEITWÄRTSMARKT',
+    summary: 'Normaler Marktmodus (1,0×)',
+    threshold: '±1.5%',
+    goldBonusMultiplier: 1.0,
+    scoreMultiplier: 1.0,
+    riskMultiplier: 1.0,
+    gainMultiplier: 1.0,
+    dipMultiplier: 1.0,
+    speedMultiplier: 1.0,
+    enemySpeedMultiplier: 1.0,
+    hazardSpeedMultiplier: 1.0
+  };
+}
+
 const FALLBACK_QUOTE = {
   symbol: 'BESI.AS',
   name: 'BE Semiconductor Industries N.V.',
@@ -87,7 +140,8 @@ const FALLBACK_QUOTE = {
   stale: true,
   source: 'fallback',
   intraday: [131.40, 132.10, 133.25, 134.10, 134.70, 135.40, 135.95, 136.20],
-  regime: computeMarketRegime(1.11)
+  regime: computeMarketRegime(1.11),
+  liveEvent: computeMarketEvent(1.11)
 };
 
 function round2(n) {
@@ -207,7 +261,8 @@ function parseYahooChartResponse(json) {
     stale: false,
     source: 'live',
     intraday,
-    regime: computeMarketRegime(changePercent)
+    regime: computeMarketRegime(changePercent),
+    liveEvent: computeMarketEvent(changePercent)
   };
 }
 
@@ -241,6 +296,7 @@ function createStockTracker(options = {}) {
     ...FALLBACK_QUOTE,
     intraday: [...FALLBACK_QUOTE.intraday],
     regime: { ...FALLBACK_QUOTE.regime },
+    liveEvent: { ...FALLBACK_QUOTE.liveEvent },
     fetchedAt: Date.now()
   };
   let lastLiveSnapshot = null;
@@ -252,7 +308,8 @@ function createStockTracker(options = {}) {
     return {
       ...s,
       intraday: Array.isArray(s.intraday) ? [...s.intraday] : [s.price],
-      regime: s.regime ? { ...s.regime } : computeMarketRegime(s.changePercent)
+      regime: s.regime ? { ...s.regime } : computeMarketRegime(s.changePercent),
+      liveEvent: s.liveEvent ? { ...s.liveEvent } : computeMarketEvent(s.changePercent)
     };
   }
 
@@ -291,6 +348,7 @@ function createStockTracker(options = {}) {
           ...FALLBACK_QUOTE,
           intraday: [...FALLBACK_QUOTE.intraday],
           regime: { ...FALLBACK_QUOTE.regime },
+          liveEvent: { ...FALLBACK_QUOTE.liveEvent },
           fetchedAt: Date.now(),
           stale: true,
           source: 'fallback'
@@ -348,6 +406,7 @@ function createStockTracker(options = {}) {
 module.exports = {
   createStockTracker,
   computeMarketRegime,
+  computeMarketEvent,
   parseYahooChartResponse,
   FALLBACK_QUOTE
 };

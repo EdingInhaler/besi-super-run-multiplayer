@@ -72,6 +72,7 @@
     room: null,
     nickname: loadStoredNickname(),
     color: loadStoredColor(),
+    skin: window.BesiGame ? window.BesiGame.getPlayerSkin() : 'classic',
     telemetryTimer: null,
     countdownTimer: null,
     seq: 0,
@@ -83,11 +84,15 @@
   const elJoinCode = document.getElementById('mpJoinCode');
   const elJoinError = document.getElementById('mpJoinError');
   const elJoinColors = document.getElementById('mpJoinColors');
+  const elJoinSkins = document.getElementById('mpJoinSkins');
+  const elStartSkinPicker = document.getElementById('startSkinPicker');
+  const elStartSkinHint = document.getElementById('startSkinHint');
 
   const elLobbyCode = document.getElementById('lobbyCodeDisplay');
   const elLobbyShareUrl = document.getElementById('lobbyShareUrl');
   const elLobbyNick = document.getElementById('lobbyNickInput');
   const elLobbyColors = document.getElementById('lobbyColorPicker');
+  const elLobbySkins = document.getElementById('lobbySkinPicker');
   const elLobbyMode = document.getElementById('lobbyModeSelect');
   const elLobbyTheme = document.getElementById('lobbyThemeSelect');
   const elLobbyPublicToggle = document.getElementById('lobbyPublicToggle');
@@ -151,6 +156,104 @@
       btn.setAttribute('aria-label', 'Farbe wählen');
       btn.addEventListener('click', () => onPick(hex));
       container.appendChild(btn);
+    }
+  }
+
+  function formatScoreInt(val) {
+    try {
+      return Number(val || 0).toLocaleString('de-AT');
+    } catch (_) {
+      return String(val || 0);
+    }
+  }
+
+  function buildSkinPicker(container, selectedSkin, onPick) {
+    if (!container || !window.BesiSkins) return;
+    container.textContent = '';
+    const bestScore = window.BesiGame ? window.BesiGame.getBestScore() : 0;
+    const unlockedSet = new Set(window.BesiGame ? window.BesiGame.getUnlockedSkins() : ['classic']);
+    const skins = window.BesiSkins.SKINS;
+
+    for (let i = 0; i < skins.length; i++) {
+      const skin = skins[i];
+      const unlocked = window.BesiSkins.isSkinUnlocked(skin.id, bestScore) || unlockedSet.has(skin.id);
+      const isSelected = skin.id === selectedSkin;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'skin-chip' + (isSelected ? ' active' : '') + (!unlocked ? ' locked' : '');
+      btn.dataset.skinId = skin.id;
+      btn.setAttribute('aria-pressed', String(isSelected));
+      btn.title = unlocked
+        ? `${skin.name}: ${skin.desc}`
+        : `${skin.name} – Freischaltung ab ${formatScoreInt(skin.unlockScore)} Punkten`;
+
+      const head = document.createElement('span');
+      head.className = 'skin-chip-head';
+      const swatch = document.createElement('span');
+      swatch.className = 'skin-chip-swatch';
+      swatch.style.backgroundColor = skin.primary;
+      head.appendChild(swatch);
+      head.appendChild(document.createTextNode(skin.badge));
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'skin-chip-name';
+      nameEl.textContent = skin.shortName;
+
+      const reqEl = document.createElement('span');
+      reqEl.className = 'skin-chip-req';
+      reqEl.textContent = unlocked
+        ? (isSelected ? 'Aktiv ✓' : 'Frei')
+        : `🔒 ${formatScoreInt(skin.unlockScore)}`;
+
+      btn.appendChild(head);
+      btn.appendChild(nameEl);
+      btn.appendChild(reqEl);
+
+      btn.addEventListener('click', () => {
+        if (!unlocked) {
+          showToast(`${skin.name} wird ab ${formatScoreInt(skin.unlockScore)} Punkten freigeschaltet!`);
+          return;
+        }
+        onPick(skin.id);
+      });
+
+      container.appendChild(btn);
+    }
+  }
+
+  function selectPlayerSkin(skinId) {
+    if (!window.BesiGame || !window.BesiSkins) return;
+    if (!window.BesiGame.setPlayerSkin(skinId)) return;
+    mp.skin = window.BesiGame.getPlayerSkin();
+    renderAllSkinPickers();
+    if (mp.room && mp.room.status === 'lobby') {
+      sendWs({ type: 'update_profile', skin: mp.skin });
+    }
+  }
+
+  function renderAllSkinPickers() {
+    if (!window.BesiSkins) return;
+    if (window.BesiGame) {
+      mp.skin = window.BesiGame.getPlayerSkin();
+    }
+    const me = mp.room && Array.isArray(mp.room.players)
+      ? mp.room.players.find((p) => p.id === mp.playerId)
+      : null;
+    const lobbySkin = me && me.skin ? me.skin : mp.skin;
+
+    buildSkinPicker(elStartSkinPicker, mp.skin, selectPlayerSkin);
+    buildSkinPicker(elJoinSkins, mp.skin, selectPlayerSkin);
+    buildSkinPicker(elLobbySkins, lobbySkin, selectPlayerSkin);
+
+    if (elStartSkinHint && window.BesiGame) {
+      const bestScore = window.BesiGame.getBestScore();
+      const nextSkin = window.BesiSkins.getNextLockedSkin(bestScore);
+      if (nextSkin) {
+        elStartSkinHint.textContent = `Rekord: ${formatScoreInt(bestScore)} Pkt · Nächster Skin „${nextSkin.name}“ ab ${formatScoreInt(nextSkin.unlockScore)}`;
+      } else {
+        elStartSkinHint.textContent = `Rekord: ${formatScoreInt(bestScore)} Pkt · Alle 5 Skins freigeschaltet 🏆`;
+      }
     }
   }
 
@@ -377,6 +480,8 @@
       sendWs({ type: 'update_profile', color: hex });
     });
 
+    buildSkinPicker(elLobbySkins, me && me.skin ? me.skin : mp.skin, selectPlayerSkin);
+
     if (elLobbyMode) {
       elLobbyMode.value = r.mode;
       elLobbyMode.disabled = !isHost;
@@ -413,6 +518,14 @@
         nameSpan.className = 'lobby-player-name';
         nameSpan.textContent = p.name;
         left.appendChild(nameSpan);
+
+        if (window.BesiSkins) {
+          const skinObj = window.BesiSkins.getSkinById(p.skin || 'classic');
+          const skinBadge = document.createElement('span');
+          skinBadge.className = 'lobby-skin-badge';
+          skinBadge.textContent = `${skinObj.badge} ${skinObj.shortName}`;
+          left.appendChild(skinBadge);
+        }
 
         if (p.isHost) {
           const hostBadge = document.createElement('span');
@@ -466,6 +579,7 @@
     stopTelemetry();
     const me = mp.room && mp.room.players.find((p) => p.id === mp.playerId);
     const myColor = me ? me.color : mp.color;
+    const mySkin = me && me.skin ? me.skin : mp.skin;
 
     if (window.BesiGame) {
       window.BesiGame.loadSeededMatch({
@@ -474,6 +588,7 @@
         mode: msg.mode,
         playerId: mp.playerId,
         avatarColor: myColor,
+        skin: mySkin,
         stockQuote: msg.stockQuote || null
       });
     }
@@ -625,6 +740,14 @@
         dot.style.backgroundColor = entry.color || '#38bdf8';
         tdName.appendChild(dot);
         tdName.appendChild(document.createTextNode(' ' + entry.name));
+        if (window.BesiSkins) {
+          const skinObj = window.BesiSkins.getSkinById(entry.skin || 'classic');
+          const badge = document.createElement('span');
+          badge.className = 'lobby-skin-badge';
+          badge.style.marginLeft = '6px';
+          badge.textContent = `${skinObj.badge} ${skinObj.shortName}`;
+          tdName.appendChild(badge);
+        }
 
         const tdStatus = document.createElement('td');
         if (entry.finished) {
@@ -649,6 +772,11 @@
         tr.appendChild(tdPrice);
         elResultsRows.appendChild(tr);
       }
+    }
+
+    const myEntry = board.find((e) => e.id === mp.playerId);
+    if (myEntry && window.BesiGame && window.BesiGame.recordExternalScore) {
+      window.BesiGame.recordExternalScore(myEntry.score);
     }
 
     updateResultsButtons();
@@ -694,6 +822,14 @@
 
       const tdName = document.createElement('td');
       tdName.textContent = item.name;
+      if (item.hasGhost) {
+        const ghostBadge = document.createElement('span');
+        ghostBadge.className = 'lobby-skin-badge';
+        ghostBadge.style.marginLeft = '6px';
+        ghostBadge.title = 'Mit gespeichertem #1 Ghost-Replay';
+        ghostBadge.textContent = '👻 Ghost';
+        tdName.appendChild(ghostBadge);
+      }
 
       const tdMeta = document.createElement('td');
       tdMeta.textContent = item.meta || '-';
@@ -757,24 +893,38 @@
     if (submitBtn) submitBtn.disabled = true;
     if (statusEl) statusEl.textContent = 'Speichere Score …';
     try {
+      const payload = {
+        name: rawNick,
+        score: resObj.score,
+        stockPrice: resObj.stockPrice,
+        level: resObj.level,
+        victory: resObj.victory,
+        skin: resObj.skin || mp.skin
+      };
+      if (resObj.ghost) {
+        payload.ghost = resObj.ghost;
+      }
+
       const resp = await fetch('/api/leaderboard/solo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: rawNick,
-          score: resObj.score,
-          stockPrice: resObj.stockPrice,
-          level: resObj.level,
-          victory: resObj.victory
-        })
+        body: JSON.stringify(payload)
       });
       const json = await resp.json();
       if (!resp.ok || !json.ok) {
         throw new Error(json.error || 'Speichern fehlgeschlagen');
       }
       soloSubmittedThisEnd = true;
-      if (statusEl) statusEl.textContent = 'In Solo-Top-10 gespeichert ✓';
-      showToast('Solo-Highscore gespeichert!');
+      if (json.ghostSaved) {
+        if (statusEl) statusEl.textContent = 'Neuer #1-Rekord inkl. Ghost gespeichert 🏆👻';
+        showToast('Neuer #1-Solo-Rekord + Ghost gespeichert!');
+        if (window.BesiGame && window.BesiGame.reloadSoloGhost) {
+          window.BesiGame.reloadSoloGhost();
+        }
+      } else {
+        if (statusEl) statusEl.textContent = 'In Solo-Top-10 gespeichert ✓';
+        showToast('Solo-Highscore gespeichert!');
+      }
     } catch (err) {
       if (submitBtn) submitBtn.disabled = false;
       if (statusEl) statusEl.textContent = err && err.message ? err.message : 'Fehler beim Speichern.';
@@ -789,6 +939,16 @@
     if (btnSoloVicSubmit) btnSoloVicSubmit.disabled = false;
     if (elSoloGoStatus) elSoloGoStatus.textContent = '';
     if (elSoloVicStatus) elSoloVicStatus.textContent = '';
+    renderAllSkinPickers();
+  });
+
+  window.addEventListener('besigame:skinsupdated', (ev) => {
+    renderAllSkinPickers();
+    const newlyUnlocked = ev && ev.detail && Array.isArray(ev.detail.newlyUnlocked) ? ev.detail.newlyUnlocked : [];
+    if (newlyUnlocked.length > 0 && window.BesiSkins) {
+      const latest = window.BesiSkins.getSkinById(newlyUnlocked[newlyUnlocked.length - 1]);
+      showToast(`Neuer Skin freigeschaltet: ${latest.badge} ${latest.name}!`);
+    }
   });
 
   // UI Wire-up
@@ -822,6 +982,7 @@
         type: 'quick_match',
         name: mp.nickname,
         color: mp.color,
+        skin: mp.skin,
         mode: 'last_standing',
         theme: 0
       });
@@ -836,6 +997,7 @@
         type: 'create_room',
         name: mp.nickname,
         color: mp.color,
+        skin: mp.skin,
         mode: 'last_standing',
         theme: 0
       });
@@ -848,6 +1010,7 @@
       showErrorBanner(elJoinError, '');
       if (elJoinNick) elJoinNick.value = mp.nickname;
       renderJoinSwatches();
+      renderAllSkinPickers();
       if (window.BesiGame) window.BesiGame.setMode('mpjoin');
       if (elJoinCode) elJoinCode.focus();
     });
@@ -866,7 +1029,7 @@
         return;
       }
       showErrorBanner(elJoinError, '');
-      sendWs({ type: 'join_room', code, name: mp.nickname, color: mp.color });
+      sendWs({ type: 'join_room', code, name: mp.nickname, color: mp.color, skin: mp.skin });
     });
   }
 
@@ -1020,4 +1183,5 @@
     });
   }
   renderJoinSwatches();
+  renderAllSkinPickers();
 })();
