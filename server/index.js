@@ -164,7 +164,7 @@ function createAppServer(options = {}) {
   });
 
   const server = http.createServer(async (req, res) => {
-    applySecurityHeaders(res);
+    applySecurityHeaders(res, req);
 
     const ip = getClientIp(req);
     const reqUrl = new URL(req.url || '/', 'http://localhost');

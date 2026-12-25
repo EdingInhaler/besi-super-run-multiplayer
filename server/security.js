@@ -315,7 +315,7 @@ function getClientIp(req) {
   return remote;
 }
 
-function applySecurityHeaders(res) {
+function applySecurityHeaders(res, req) {
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
@@ -323,9 +323,18 @@ function applySecurityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  const proto = req && req.headers && req.headers['x-forwarded-proto'];
+  const isHttps = Boolean(
+    (req && req.socket && req.socket.encrypted) ||
+    (typeof proto === 'string' && proto.split(',')[0].trim() === 'https')
+  );
+  if (isHttps) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 }
 
 function buildAllowedOriginSet(extraCsv = process.env.ALLOWED_ORIGINS || '') {
