@@ -1087,4 +1087,73 @@ test('Spieler-Skins: Meilenstein-Katalog & Multiplayer Skin-Sync über Lobby, Wo
   }
 });
 
+test('Daily Challenge API: deterministic seed, SQLite persistence, Top-10 ordering, and read-only CORS', async () => {
+  const app = createAppServer({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    stockAutoStart: false
+  });
+  const port = await app.listen();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    // 1. Deterministic seed for same dateKey + read-only CORS allow/deny
+    const d1Res = await fetch(`${base}/api/daily-leaderboard?date=2026-12-25`, {
+      headers: { Origin: 'https://terfens.me' }
+    });
+    assert.equal(d1Res.status, 200);
+    assert.equal(d1Res.headers.get('access-control-allow-origin'), 'https://terfens.me');
+    const d1 = await d1Res.json();
+    assert.equal(d1.ok, true);
+    assert.equal(d1.dateKey, '2026-12-25');
+    assert.equal(d1.dailyNumber, 1);
+
+    const d2Res = await fetch(`${base}/api/daily-leaderboard?date=2026-12-25`, {
+      headers: { Origin: 'https://evil.example' }
+    });
+    assert.equal(d2Res.headers.get('access-control-allow-origin'), null);
+    const d2 = await d2Res.json();
+    assert.equal(d1.seed, d2.seed);
+
+    const dOther = await (await fetch(`${base}/api/daily-leaderboard?date=2026-12-26`)).json();
+    assert.notEqual(d1.seed, dOther.seed);
+
+    // 2. Submit daily scores and verify Top-10 ranking
+    const s1 = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-12-25', name: 'Alice', score: 3200, runTimeMs: 18500, skin: 'classic' })
+    });
+    assert.equal(s1.status, 201);
+
+    const s2 = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-12-25', name: 'Bob', score: 4500, runTimeMs: 17200, skin: 'gold_bull' })
+    });
+    assert.equal(s2.status, 201);
+
+    const bad = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-12-25', name: 'Bad', score: -5, runTimeMs: 1000 })
+    });
+    assert.equal(bad.status, 400);
+
+    const lb = await (await fetch(`${base}/api/daily-leaderboard?date=2026-12-25`)).json();
+    assert.equal(lb.entries.length, 2);
+    assert.equal(lb.entries[0].name, 'Bob');
+    assert.equal(lb.entries[0].score, 4500);
+    assert.equal(lb.entries[1].name, 'Alice');
+
+    // 3. Regular leaderboard also grants read-only CORS only to terfens.me
+    const mainLb = await fetch(`${base}/api/leaderboard`, { headers: { Origin: 'https://terfens.me' } });
+    assert.equal(mainLb.headers.get('access-control-allow-origin'), 'https://terfens.me');
+    const mainLbBad = await fetch(`${base}/api/leaderboard`, { headers: { Origin: 'https://evil.example' } });
+    assert.equal(mainLbBad.headers.get('access-control-allow-origin'), null);
+  } finally {
+    await app.close();
+  }
+});
+
 

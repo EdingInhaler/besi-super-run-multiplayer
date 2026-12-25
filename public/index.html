@@ -1490,6 +1490,7 @@
 <script defer src="/stock-tracker.js?v=4"></script>
 <script defer src="/game.js?v=4"></script>
 <script defer src="/multiplayer.js?v=4"></script>
+<script defer src="/daily.js?v=1"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -1644,6 +1645,7 @@
         </div>
 
         <div class="btn-row">
+          <button class="btn btn-secondary" id="daily-challenge-btn">📅 Tages-Challenge</button>
           <button class="btn btn-secondary" id="btnLeaderboard">🏆 Top 10</button>
           <button class="btn btn-secondary" id="btnMpJoin">Mit Code beitreten</button>
           <button class="btn btn-success" id="btnMpQuickMatch">Schnellspiel (Quick Match)</button>
@@ -1811,6 +1813,41 @@
 
         <div class="btn-row">
           <button class="btn btn-primary" id="btnLeaderboardClose">Zurück zum Hauptmenü</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- DAILY CHALLENGE OVERLAY -->
+    <section class="overlay" id="overlayDaily">
+      <div class="panel" style="max-width:640px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="game-title" style="font-size:21px;">TAGES-<span>CHALLENGE</span></h2>
+            <p class="subtitle" id="dailySubtitle">Lade heutige Strecke …</p>
+          </div>
+          <button class="btn btn-secondary" id="btnDailyRefresh">Aktualisieren</button>
+        </div>
+
+        <p class="subtitle" id="dailyStreakText" style="margin-bottom:10px;"></p>
+
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>Platz</th>
+              <th>Spieler</th>
+              <th>Punkte</th>
+              <th>Zeit</th>
+            </tr>
+          </thead>
+          <tbody id="dailyRows"></tbody>
+        </table>
+
+        <p class="subtitle" id="dailyStatusMsg" style="margin-top:10px;"></p>
+
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btnDailyShare">Ergebnis teilen</button>
+          <button class="btn btn-success" id="btnDailyPlay">Jetzt spielen</button>
+          <button class="btn btn-primary" id="btnDailyClose">Schließen</button>
         </div>
       </div>
     </section>

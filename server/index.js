@@ -15,7 +15,15 @@ const {
 } = require('./security');
 const { RoomManager } = require('./rooms');
 const { createStockTracker } = require('./stock-tracker');
-const { createLeaderboardStore } = require('./leaderboard');
+const { createLeaderboardStore, getDailySeedInfo, getViennaDateKey } = require('./leaderboard');
+
+function applyTerfensReadCors(req, res) {
+  const origin = req.headers && req.headers.origin;
+  if (origin === 'https://terfens.me' || origin === 'https://www.terfens.me') {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+}
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 const MIME_TYPES = {
@@ -223,12 +231,68 @@ function createAppServer(options = {}) {
         res.end('Method Not Allowed');
         return;
       }
+      applyTerfensReadCors(req, res);
       if (req.method === 'HEAD') {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end();
         return;
       }
       sendJson(res, 200, leaderboard.getLeaderboards(10));
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/daily-leaderboard') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+      applyTerfensReadCors(req, res);
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end();
+        return;
+      }
+      const dateParam = reqUrl.searchParams.get('date');
+      const info = getDailySeedInfo(dateParam || getViennaDateKey());
+      sendJson(res, 200, {
+        ok: true,
+        ...info,
+        entries: leaderboard.getDailyLeaderboard(info.dateKey, 10)
+      });
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/daily-score') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+      if (!getBucket(submitBuckets, ip, options.submitCapacity || 10, options.submitRefill || 10 / 600).consume(1)) {
+        res.setHeader('Retry-After', '60');
+        sendJson(res, 429, { ok: false, error: 'Einreichungslimit erreicht – bitte etwas warten.' });
+        return;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req, 4 * 1024);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        return;
+      }
+      const result = leaderboard.recordDailyScore({
+        dateKey: body.dateKey,
+        name: sanitizeNickname(body.name, 'BESI-Ing'),
+        score: Number(body.score),
+        runTimeMs: body.runTimeMs !== undefined ? Number(body.runTimeMs) : 0,
+        skin: body.skin
+      });
+      if (!result.ok) {
+        sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
+        return;
+      }
+      sendJson(res, 201, result);
       return;
     }
 

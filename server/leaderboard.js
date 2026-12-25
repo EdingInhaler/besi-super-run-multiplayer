@@ -21,6 +21,39 @@ function clampFinite2(val, min, max, fallback) {
   return Math.round(clamped * 100) / 100;
 }
 
+const DAILY_EPOCH_KEY = '2026-12-25';
+const DAILY_REGIMES = ['bull', 'mild_bull', 'neutral', 'mild_bear', 'bear'];
+
+function getViennaDateKey(date = new Date()) {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Vienna',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  });
+  return formatter.format(date);
+}
+
+function getDailySeedInfo(dateKey = getViennaDateKey()) {
+  const cleanKey = /^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))
+    ? String(dateKey)
+    : getViennaDateKey();
+  const parseUtc = (k) => {
+    const [y, m, d] = k.split('-').map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1);
+  };
+  const dailyNumber = Math.max(1, Math.floor((parseUtc(cleanKey) - parseUtc(DAILY_EPOCH_KEY)) / 86400000) + 1);
+  const seedStr = `daily-${cleanKey}`;
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const seed = h >>> 0;
+  const regime = DAILY_REGIMES[seed % DAILY_REGIMES.length];
+  return { dateKey: cleanKey, dailyNumber, seed, seedLabel: seedStr, regime };
+}
+
 function createLeaderboardStore(dbPath) {
   const resolved = dbPath || path.join(process.env.DATA_DIR || path.resolve(__dirname, '..', 'data'), 'besirunner.sqlite');
   if (resolved !== ':memory:') {
@@ -70,6 +103,17 @@ function createLeaderboardStore(dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_besi_ghost_rank
       ON solo_ghost_replays (score DESC, stock_price DESC, created_at ASC);
+    CREATE TABLE IF NOT EXISTS daily_leaderboard (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date_key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      score INTEGER NOT NULL,
+      run_time_ms INTEGER NOT NULL,
+      skin TEXT NOT NULL DEFAULT 'classic',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_besi_daily_rank
+      ON daily_leaderboard (date_key, score DESC, run_time_ms ASC, created_at ASC);
   `);
 
   const insertStmt = db.prepare(`
@@ -248,6 +292,66 @@ function createLeaderboardStore(dbPath) {
     };
   }
 
+  const insertDailyStmt = db.prepare(`
+    INSERT INTO daily_leaderboard (date_key, name, score, run_time_ms, skin, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  const topDailyStmt = db.prepare(`
+    SELECT id, date_key, name, score, run_time_ms, skin, created_at
+    FROM daily_leaderboard
+    WHERE date_key = ?
+    ORDER BY score DESC, run_time_ms ASC, created_at ASC, id ASC
+    LIMIT ?
+  `);
+
+  function getDailyLeaderboard(dateKey = getViennaDateKey(), limit = 10) {
+    const info = getDailySeedInfo(dateKey);
+    const safeLimit = clampInt(limit, 1, 50, 10);
+    return topDailyStmt.all(info.dateKey, safeLimit).map((row, idx) => ({
+      rank: idx + 1,
+      id: Number(row.id),
+      dateKey: row.date_key,
+      name: row.name,
+      score: Number(row.score),
+      runTimeMs: Number(row.run_time_ms),
+      skin: sanitizeSkin(row.skin, 'classic'),
+      createdAt: Number(row.created_at)
+    }));
+  }
+
+  function recordDailyScore(raw = {}) {
+    const info = getDailySeedInfo(raw.dateKey);
+    const rawScore = Number(raw.score);
+    if (!Number.isFinite(rawScore) || rawScore < 0 || rawScore > 9999999) {
+      return { ok: false, statusCode: 400, error: 'Ungültiger Score.' };
+    }
+    const rawTime = raw.runTimeMs !== undefined ? Number(raw.runTimeMs) : 0;
+    if (!Number.isFinite(rawTime) || rawTime < 0 || rawTime > 3600000) {
+      return { ok: false, statusCode: 400, error: 'Ungültige Laufzeit.' };
+    }
+    const name = sanitizeNickname(raw.name, 'BESI-Ing');
+    const score = Math.round(rawScore);
+    const runTimeMs = Math.round(rawTime);
+    const skin = sanitizeSkin(raw.skin, 'classic');
+    const createdAt = Date.now();
+    const res = insertDailyStmt.run(info.dateKey, name, score, runTimeMs, skin, createdAt);
+    return {
+      ok: true,
+      ...info,
+      entry: {
+        id: Number(res.lastInsertRowid),
+        dateKey: info.dateKey,
+        name,
+        score,
+        runTimeMs,
+        skin,
+        createdAt
+      },
+      entries: getDailyLeaderboard(info.dateKey, 10)
+    };
+  }
+
   function ping() {
     try {
       const row = pingStmt.get();
@@ -264,8 +368,10 @@ function createLeaderboardStore(dbPath) {
   return {
     dbPath: resolved,
     recordScore,
+    recordDailyScore,
     getCategoryTop,
     getLeaderboards,
+    getDailyLeaderboard,
     getTopSoloGhost,
     ping,
     close
@@ -274,5 +380,7 @@ function createLeaderboardStore(dbPath) {
 
 module.exports = {
   createLeaderboardStore,
+  getViennaDateKey,
+  getDailySeedInfo,
   VALID_CATEGORIES
 };
