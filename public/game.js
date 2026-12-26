@@ -44,7 +44,11 @@
       if (!ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
-        ctx = new AudioCtx();
+        try {
+          ctx = new AudioCtx();
+        } catch (_) {
+          return null;
+        }
       }
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
@@ -574,6 +578,11 @@
     enemiesDefeated: 0,
     levelItems: 0,
     levelKills: 0,
+    levelStartScore: 0,
+    levelStartItems: 0,
+    levelStartKills: 0,
+    respawnTimer: null,
+    lastLivesSig: '',
     runStartPrice: START_PRICE,
     liveStock: null,
     lastAppliedLivePrice: null,
@@ -1281,7 +1290,20 @@
     updateHUD();
   }
 
-  function loadLevel(idx, keepSuit = true) {
+  function loadLevel(idx, keepSuit = true, { resetToSnapshot = false } = {}) {
+    if (game.respawnTimer) {
+      clearTimeout(game.respawnTimer);
+      game.respawnTimer = null;
+    }
+    if (resetToSnapshot) {
+      game.score = game.levelStartScore;
+      game.itemsCollected = game.levelStartItems;
+      game.enemiesDefeated = game.levelStartKills;
+    } else {
+      game.levelStartScore = game.score;
+      game.levelStartItems = game.itemsCollected;
+      game.levelStartKills = game.enemiesDefeated;
+    }
     const cfg = LEVEL_CONFIGS[idx];
     const built = cfg.build();
     const hadSuit = keepSuit && game.player ? game.player.hasSuit : false;
@@ -1993,7 +2015,7 @@
         game.levelItems += 1;
         game.collectStreak = game.collectStreakTimer > 0 ? game.collectStreak + 1 : 1;
         game.collectStreakTimer = 1.8;
-        if (it.type === 'wafer') {
+        if (it.type === 'wafer' || it.type === 'silicon') {
           addScore(100, { gold: true });
           adjustStock(0.40, it.x, it.y - 10, isBullrun ? 'BULL!' : undefined, { gold: true });
           SFX.collect();
@@ -2466,6 +2488,10 @@
   function loseLife() {
     const p = game.player;
     if (p.dead) return;
+    if (game.respawnTimer) {
+      clearTimeout(game.respawnTimer);
+      game.respawnTimer = null;
+    }
     if (!game.mp.active) {
       recordSoloGhostSample(true);
     }
@@ -2478,7 +2504,8 @@
         game.score = Math.max(0, game.score - 100);
         adjustStock(-4.00, p.x + p.w / 2, Math.min(CANVAS_H - 40, p.y), 'DIP! RESPAWN');
         updateHUD();
-        setTimeout(() => {
+        game.respawnTimer = setTimeout(() => {
+          game.respawnTimer = null;
           if (game.mode !== 'playing' || !game.mp.active) return;
           const cp = game.world.checkpoint;
           const rx = cp.activated ? cp.x : game.world.spawnX;
@@ -2500,7 +2527,8 @@
           game.mp.handlers.onEliminated(getPlayerSnapshot());
         }
       } else {
-        setTimeout(() => {
+        game.respawnTimer = setTimeout(() => {
+          game.respawnTimer = null;
           if (game.mode !== 'playing' || !game.mp.active || game.mp.eliminated) return;
           const cp = game.world.checkpoint;
           const rx = cp.activated ? cp.x : game.world.spawnX;
@@ -2518,11 +2546,13 @@
     updateHUD();
 
     if (game.lives <= 0) {
-      setTimeout(() => {
+      game.respawnTimer = setTimeout(() => {
+        game.respawnTimer = null;
         if (game.mode === 'playing') openGameOver();
       }, 450);
     } else {
-      setTimeout(() => {
+      game.respawnTimer = setTimeout(() => {
+        game.respawnTimer = null;
         if (game.mode !== 'playing') return;
         const cp = game.world.checkpoint;
         const rx = cp.activated ? cp.x : game.world.spawnX;
@@ -2750,6 +2780,15 @@
       : verdict;
 
     if (wasDaily) {
+      if (game.candles.length === 0) {
+        game.candles.push({
+          o: basePrice,
+          h: Math.max(basePrice, game.peakPrice || game.stockPrice),
+          l: Math.max(getMinPrice(), Math.min(basePrice, game.stockPrice) - 2),
+          c: game.stockPrice,
+          label: `D#${game.daily.dailyNumber}`
+        });
+      }
       game.daily.active = false;
       syncDailyHudBadge();
     }
@@ -2873,6 +2912,8 @@
     const lvlEl = document.getElementById('hudLevel');
     if (game.mp.active) {
       lvlEl.textContent = `MP · ${cfg.shortName}`;
+    } else if (game.daily.active) {
+      lvlEl.textContent = `DAILY #${game.daily.dailyNumber} · ${cfg.shortName}`;
     } else {
       lvlEl.textContent = `LVL ${cfg.id}/4 · ${cfg.shortName}`;
     }
@@ -2883,7 +2924,7 @@
     if (pauseBtn) pauseBtn.style.display = game.mp.active ? 'none' : '';
     if (restartBtn) restartBtn.style.display = game.mp.active ? 'none' : '';
     if (ghostBtn) {
-      ghostBtn.style.display = game.mp.active ? 'none' : '';
+      ghostBtn.style.display = game.mp.active || game.daily.active ? 'none' : '';
       ghostBtn.classList.toggle('active', game.soloGhostEnabled);
       ghostBtn.setAttribute('aria-pressed', String(game.soloGhostEnabled));
       const topG = game.soloTopGhost;
@@ -2896,7 +2937,7 @@
     if (marketBadge) {
       const ev = getActiveMarketEvent();
       marketBadge.className = 'badge-market ' + ev.id;
-      if (!isLiveSyncOn()) {
+      if (!game.daily.active && !isLiveSyncOn()) {
         marketBadge.textContent = '📊 SEITWÄRTS (AUS)';
         marketBadge.title = 'Live-Sync deaktiviert – Seitwärtsmarkt (1,0×)';
       } else if (ev.id === 'bullrun') {
@@ -2911,17 +2952,21 @@
       }
     }
 
-    // Lives hearts SVG
+    // Lives hearts SVG (only rebuild DOM when value/mode changes)
     const livesBox = document.getElementById('hudLives');
-    if (game.mp.active && game.mp.mode === 'points_race') {
-      livesBox.innerHTML = '<span style="font-size:12px;font-weight:800;color:#4ade80;">∞ PUNKTE-RENNEN</span>';
-    } else {
-      let heartsHtml = '';
-      for (let i = 0; i < 3; i++) {
-        const lost = i >= game.lives ? ' lost' : '';
-        heartsHtml += `<svg class="heart${lost}" viewBox="0 0 16 15" fill="#ef4444"><path d="M8 14s-6.5-4.3-6.5-8.6C1.5 2.9 3.4 1.2 5.4 1.2c1.2 0 2.2.7 2.6 1.6.4-.9 1.4-1.6 2.6-1.6 2 0 3.9 1.7 3.9 4.2C14.5 9.7 8 14 8 14z"/></svg>`;
+    const livesSig = game.mp.active && game.mp.mode === 'points_race' ? 'inf' : `l:${game.lives}`;
+    if (livesSig !== game.lastLivesSig) {
+      game.lastLivesSig = livesSig;
+      if (livesSig === 'inf') {
+        livesBox.innerHTML = '<span style="font-size:12px;font-weight:800;color:#4ade80;">∞ PUNKTE-RENNEN</span>';
+      } else {
+        let heartsHtml = '';
+        for (let i = 0; i < 3; i++) {
+          const lost = i >= game.lives ? ' lost' : '';
+          heartsHtml += `<svg class="heart${lost}" viewBox="0 0 16 15" fill="#ef4444"><path d="M8 14s-6.5-4.3-6.5-8.6C1.5 2.9 3.4 1.2 5.4 1.2c1.2 0 2.2.7 2.6 1.6.4-.9 1.4-1.6 2.6-1.6 2 0 3.9 1.7 3.9 4.2C14.5 9.7 8 14 8 14z"/></svg>`;
+        }
+        livesBox.innerHTML = heartsHtml;
       }
-      livesBox.innerHTML = heartsHtml;
     }
 
     const p = game.player;
@@ -3231,7 +3276,7 @@
   }
 
   function drawGoalOrBell(now) {
-    if (game.mp.active || game.levelIndex < 3) {
+    if (game.mp.active || game.daily.active || game.levelIndex < 3) {
       const g = game.world.goal;
       // Factory gate arch
       ctx.fillStyle = '#334155';
@@ -4046,7 +4091,7 @@
   }
 
   function drawSoloGhost(now) {
-    if (game.mp.active || !game.soloGhostEnabled) return;
+    if (game.mp.active || game.daily.active || !game.soloGhostEnabled) return;
     const tg = game.soloTopGhost;
     if (!tg || !tg.replay || !tg.replay.levels) return;
     const lvlKey = String((Number(game.levelIndex) || 0) + 1);
@@ -4256,8 +4301,12 @@
       else if (game.mode === 'paused') setMode('playing');
     }
     if (e.code === 'KeyR' && !game.mp.active && (game.mode === 'playing' || game.mode === 'paused')) {
-      loadLevel(game.levelIndex, false);
-      setMode('playing');
+      if (game.daily.active) {
+        startDailyChallenge({ ...game.daily });
+      } else {
+        loadLevel(game.levelIndex, false, { resetToSnapshot: true });
+        setMode('playing');
+      }
     }
     if (e.code === 'KeyM') {
       toggleMute();
@@ -4273,24 +4322,46 @@
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.jump = false;
   });
 
+  function resetAllInputs() {
+    keys.left = false;
+    keys.right = false;
+    keys.jump = false;
+    keys.jumpPressed = false;
+    touchKeys.left = false;
+    touchKeys.right = false;
+    touchKeys.jump = false;
+    document.querySelectorAll('.touch-btn.pressed').forEach((b) => b.classList.remove('pressed'));
+  }
+  window.addEventListener('blur', resetAllInputs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetAllInputs();
+  });
+  document.addEventListener('pointerdown', () => SFX.unlock(), { once: true, passive: true });
+  document.addEventListener('keydown', () => SFX.unlock(), { once: true, passive: true });
+
   function bindTouchBtn(el, keyName) {
     if (!el) return;
+    let activePointerId = null;
     const down = (ev) => {
       ev.preventDefault();
       SFX.unlock();
+      activePointerId = ev.pointerId;
+      try { el.setPointerCapture(ev.pointerId); } catch (_) {}
       if (keyName === 'jump' && !touchKeys.jump) keys.jumpPressed = true;
       touchKeys[keyName] = true;
       el.classList.add('pressed');
     };
     const up = (ev) => {
+      if (activePointerId !== null && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return;
       ev.preventDefault();
+      activePointerId = null;
       touchKeys[keyName] = false;
       el.classList.remove('pressed');
     };
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
-    el.addEventListener('pointerleave', up);
+    el.addEventListener('lostpointercapture', up);
   }
 
   bindTouchBtn(document.getElementById('touchLeft'), 'left');
@@ -4308,6 +4379,7 @@
       if (ev.pointerType === 'mouse' || game.mode !== 'playing') return;
       ev.preventDefault();
       SFX.unlock();
+      try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
       const rect = canvas.getBoundingClientRect();
       const relX = (ev.clientX - rect.left) / Math.max(1, rect.width);
 
@@ -4358,6 +4430,7 @@
 
     canvas.addEventListener('pointerup', releasePointer);
     canvas.addEventListener('pointercancel', releasePointer);
+    canvas.addEventListener('lostpointercapture', releasePointer);
   })();
 
   function toggleMute() {
@@ -4397,14 +4470,22 @@
   document.getElementById('btnRestart').addEventListener('click', () => {
     if (game.mp.active) return;
     if (game.mode === 'playing' || game.mode === 'paused') {
-      loadLevel(game.levelIndex, false);
-      setMode('playing');
+      if (game.daily.active) {
+        startDailyChallenge({ ...game.daily });
+      } else {
+        loadLevel(game.levelIndex, false, { resetToSnapshot: true });
+        setMode('playing');
+      }
     }
   });
   document.getElementById('btnPauseRestart').addEventListener('click', () => {
     if (game.mp.active) return;
-    loadLevel(game.levelIndex, false);
-    setMode('playing');
+    if (game.daily.active) {
+      startDailyChallenge({ ...game.daily });
+    } else {
+      loadLevel(game.levelIndex, false, { resetToSnapshot: true });
+      setMode('playing');
+    }
   });
   document.getElementById('btnPauseMenu').addEventListener('click', () => {
     if (game.mp.active) exitMultiplayerToMenu();
@@ -4421,14 +4502,29 @@
   document.getElementById('btnTouchToggle').addEventListener('click', () => {
     const tc = document.getElementById('touchControls');
     const btn = document.getElementById('btnTouchToggle');
-    tc.classList.toggle('visible');
-    btn.classList.toggle('active', tc.classList.contains('visible'));
+    const isCoarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const currentlyShown = isCoarse
+      ? !tc.classList.contains('force-hidden')
+      : tc.classList.contains('visible');
+    if (currentlyShown) {
+      tc.classList.remove('visible');
+      tc.classList.add('force-hidden');
+      btn.classList.remove('active');
+    } else {
+      tc.classList.remove('force-hidden');
+      tc.classList.add('visible');
+      btn.classList.add('active');
+    }
   });
   document.getElementById('btnNextLevel').addEventListener('click', proceedNextLevel);
   document.getElementById('btnRetryLevel').addEventListener('click', () => {
+    if (game.daily.active) {
+      startDailyChallenge({ ...game.daily });
+      return;
+    }
     game.lives = 3;
     game.stockPrice = Math.max(game.runStartPrice || START_PRICE, game.levelStartPrice);
-    loadLevel(game.levelIndex, false);
+    loadLevel(game.levelIndex, false, { resetToSnapshot: true });
     setMode('playing');
   });
   document.getElementById('btnNewCampaign').addEventListener('click', () => startNewCampaign(0));
@@ -4445,6 +4541,10 @@
     const mpMode = o.mode === 'points_race' ? 'points_race' : 'last_standing';
     const built = window.BesiSeededTrack.buildSeededLevel(seed, themeIdx);
 
+    if (game.respawnTimer) {
+      clearTimeout(game.respawnTimer);
+      game.respawnTimer = null;
+    }
     game.daily.active = false;
     syncDailyHudBadge();
     game.mp.active = true;
@@ -4497,6 +4597,10 @@
   }
 
   function exitMultiplayerToMenu(nextMode) {
+    if (game.respawnTimer) {
+      clearTimeout(game.respawnTimer);
+      game.respawnTimer = null;
+    }
     game.mp.active = false;
     game.daily.active = false;
     syncDailyHudBadge();
@@ -4505,13 +4609,7 @@
     game.mp.eliminated = false;
     game.mp.ghosts = [];
     game.mp.spectateName = '';
-    keys.left = false;
-    keys.right = false;
-    keys.jump = false;
-    keys.jumpPressed = false;
-    touchKeys.left = false;
-    touchKeys.right = false;
-    touchKeys.jump = false;
+    resetAllInputs();
     const baseP = getDynamicStartPrice();
     game.runStartPrice = baseP;
     game.stockPrice = baseP;
@@ -4521,6 +4619,10 @@
   }
 
   function startDailyChallenge(dailyInfo) {
+    if (game.respawnTimer) {
+      clearTimeout(game.respawnTimer);
+      game.respawnTimer = null;
+    }
     const info = dailyInfo && typeof dailyInfo === 'object' ? dailyInfo : {};
     const seed = Number(info.seed) || 123456;
     const themeIdx = Math.abs(Math.round(seed)) % 4;

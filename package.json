@@ -4,7 +4,7 @@
   "private": true,
   "description": "BESI Super Run – Online-Multiplayer & Solo Web-Plattformer für Docker + Cloudflare Tunnel",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node server/index.js",

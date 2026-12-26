@@ -22,6 +22,7 @@ function applyTerfensReadCors(req, res) {
   if (origin === 'https://terfens.me' || origin === 'https://www.terfens.me') {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   }
 }
 
@@ -47,8 +48,9 @@ function readJsonBody(req, maxBytes = 1024) {
       total += chunk.length;
       if (total > maxBytes) {
         settled = true;
-        reject(Object.assign(new Error('Payload zu groß'), { statusCode: 413 }));
-        req.destroy();
+        chunks.length = 0;
+        req.resume();
+        reject(Object.assign(new Error('Payload zu groß'), { statusCode: 413, closeConnection: true }));
         return;
       }
       chunks.push(chunk);
@@ -63,7 +65,12 @@ function readJsonBody(req, maxBytes = 1024) {
         return;
       }
       try {
-        resolve(JSON.parse(text));
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(Object.assign(new Error('JSON-Objekt erforderlich'), { statusCode: 400 }));
+          return;
+        }
+        resolve(parsed);
       } catch (_) {
         reject(Object.assign(new Error('Ungültiges JSON'), { statusCode: 400 }));
       }
@@ -77,12 +84,13 @@ function readJsonBody(req, maxBytes = 1024) {
   });
 }
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
     'CDN-Cache-Control': 'no-store',
-    'Cloudflare-CDN-Cache-Control': 'no-store'
+    'Cloudflare-CDN-Cache-Control': 'no-store',
+    ...extraHeaders
   });
   res.end(JSON.stringify(payload));
 }
@@ -94,6 +102,7 @@ function createAppServer(options = {}) {
   const maxConnectionsPerIp = options.maxConnectionsPerIp || Number(process.env.MAX_WS_PER_IP || 20);
   const httpRateCapacity = options.httpRateCapacity || 60;
   const httpRateRefill = options.httpRateRefill || 20;
+  const allowLocalhostWs = (options.nodeEnv || process.env.NODE_ENV) !== 'production';
   const allowedOrigins = buildAllowedOriginSet(options.allowedOrigins || process.env.ALLOWED_ORIGINS || '');
 
   const leaderboard = createLeaderboardStore(options.dbPath);
@@ -102,13 +111,28 @@ function createAppServer(options = {}) {
   const submitBuckets = new Map();
 
   function getBucket(map, ip, capacity, refillPerSec) {
+    if (map.size > 2000) {
+      const now = Date.now();
+      for (const [k, b] of map.entries()) {
+        const elapsed = Math.max(0, (now - b.lastRefill) / 1000);
+        if (b.tokens + elapsed * b.refillPerSec >= b.capacity) {
+          map.delete(k);
+        }
+      }
+      if (map.size > 2000) {
+        const dropCount = Math.ceil(map.size * 0.2);
+        let dropped = 0;
+        for (const k of map.keys()) {
+          map.delete(k);
+          dropped += 1;
+          if (dropped >= dropCount) break;
+        }
+      }
+    }
     let bucket = map.get(ip);
     if (!bucket) {
       bucket = new TokenBucket(capacity, refillPerSec);
       map.set(ip, bucket);
-    }
-    if (map.size > 2000) {
-      map.clear();
     }
     return bucket;
   }
@@ -172,260 +196,293 @@ function createAppServer(options = {}) {
   });
 
   const server = http.createServer(async (req, res) => {
-    applySecurityHeaders(res, req);
+    try {
+      applySecurityHeaders(res, req);
 
-    const ip = getClientIp(req);
-    const reqUrl = new URL(req.url || '/', 'http://localhost');
-
-    if (reqUrl.pathname === '/healthz') {
-      const dbOk = leaderboard.ping();
-      sendJson(res, dbOk ? 200 : 503, { ok: dbOk, dbOk, ...roomManager.getStats() });
-      return;
-    }
-
-    if (reqUrl.pathname === '/favicon.ico') {
-      res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });
-      res.end();
-      return;
-    }
-
-    if (!getBucket(httpBuckets, ip, httpRateCapacity, httpRateRefill).consume(1)) {
-      res.writeHead(429, {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Retry-After': '2',
-        'Cache-Control': 'private, no-store, max-age=0',
-        'CDN-Cache-Control': 'no-store',
-        'Cloudflare-CDN-Cache-Control': 'no-store'
-      });
-      res.end('Too Many Requests - please wait a moment and reload');
-      return;
-    }
-
-    if (reqUrl.pathname === '/api/besi-stock') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      const quote =
-        reqUrl.searchParams.get('refresh') === '1'
-          ? await stockTracker.refresh(false)
-          : stockTracker.getSnapshot();
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
-        'CDN-Cache-Control': 'no-store',
-        'Cloudflare-CDN-Cache-Control': 'no-store'
-      });
-      if (req.method === 'HEAD') {
-        res.end();
-        return;
-      }
-      res.end(JSON.stringify(quote));
-      return;
-    }
-
-    if (reqUrl.pathname === '/api/leaderboard') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      applyTerfensReadCors(req, res);
-      if (req.method === 'HEAD') {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end();
-        return;
-      }
-      sendJson(res, 200, leaderboard.getLeaderboards(10));
-      return;
-    }
-
-    if (reqUrl.pathname === '/api/daily-leaderboard') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      applyTerfensReadCors(req, res);
-      if (req.method === 'HEAD') {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end();
-        return;
-      }
-      const dateParam = reqUrl.searchParams.get('date');
-      const info = getDailySeedInfo(dateParam || getViennaDateKey());
-      sendJson(res, 200, {
-        ok: true,
-        ...info,
-        entries: leaderboard.getDailyLeaderboard(info.dateKey, 10)
-      });
-      return;
-    }
-
-    if (reqUrl.pathname === '/api/daily-score') {
-      if (req.method !== 'POST') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      if (!getBucket(submitBuckets, ip, options.submitCapacity || 10, options.submitRefill || 10 / 600).consume(1)) {
-        res.setHeader('Retry-After', '60');
-        sendJson(res, 429, { ok: false, error: 'Einreichungslimit erreicht – bitte etwas warten.' });
-        return;
-      }
-      let body;
+      const ip = getClientIp(req);
+      let reqUrl;
       try {
-        body = await readJsonBody(req, 4 * 1024);
-      } catch (err) {
-        sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
+        reqUrl = new URL(req.url || '/', 'http://localhost');
+      } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Bad Request');
         return;
       }
-      const result = leaderboard.recordDailyScore({
-        dateKey: body.dateKey,
-        name: sanitizeNickname(body.name, 'BESI-Ing'),
-        score: Number(body.score),
-        runTimeMs: body.runTimeMs !== undefined ? Number(body.runTimeMs) : 0,
-        skin: body.skin
-      });
-      if (!result.ok) {
-        sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
-        return;
-      }
-      sendJson(res, 201, result);
-      return;
-    }
 
-    if (reqUrl.pathname === '/api/ghost/solo') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
+      if (reqUrl.pathname === '/healthz') {
+        const dbOk = leaderboard.ping();
+        sendJson(res, dbOk ? 200 : 503, { ok: dbOk, dbOk, ...roomManager.getStats() });
         return;
       }
-      if (req.method === 'HEAD') {
+
+      if (reqUrl.pathname === '/favicon.ico') {
+        res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' });
+        res.end();
+        return;
+      }
+
+      if (!getBucket(httpBuckets, ip, httpRateCapacity, httpRateRefill).consume(1)) {
+        res.writeHead(429, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Retry-After': '2',
+          'Cache-Control': 'private, no-store, max-age=0',
+          'CDN-Cache-Control': 'no-store',
+          'Cloudflare-CDN-Cache-Control': 'no-store'
+        });
+        res.end('Too Many Requests - please wait a moment and reload');
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/besi-stock') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        const quote =
+          reqUrl.searchParams.get('refresh') === '1'
+            ? await stockTracker.refresh(false)
+            : stockTracker.getSnapshot();
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
           'CDN-Cache-Control': 'no-store',
           'Cloudflare-CDN-Cache-Control': 'no-store'
         });
-        res.end();
-        return;
-      }
-      sendJson(res, 200, { ok: true, ghost: leaderboard.getTopSoloGhost() });
-      return;
-    }
-
-    if (reqUrl.pathname === '/api/leaderboard/solo') {
-      if (req.method !== 'POST') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      if (!getBucket(submitBuckets, ip, options.submitCapacity || 10, options.submitRefill || 10 / 600).consume(1)) {
-        res.setHeader('Retry-After', '60');
-        sendJson(res, 429, { ok: false, error: 'Einreichungslimit erreicht – bitte etwas warten.' });
-        return;
-      }
-      let body;
-      try {
-        body = await readJsonBody(req, 40 * 1024);
-      } catch (err) {
-        sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
-        return;
-      }
-      const lvlNum = typeof body.level === 'number' && Number.isFinite(body.level) ? Math.max(1, Math.min(4, Math.round(body.level))) : 1;
-      const meta = body.victory ? 'Kampagne ✓' : `Level ${lvlNum}`;
-      const result = leaderboard.recordScore({
-        category: 'solo',
-        name: sanitizeNickname(body.name, 'BESI-Ing'),
-        score: Number(body.score),
-        stockPrice: Number(body.stockPrice),
-        level: lvlNum,
-        skin: body.skin,
-        ghost: body.ghost,
-        meta
-      });
-      if (!result.ok) {
-        sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
-        return;
-      }
-      sendJson(res, 201, result);
-      return;
-    }
-
-    if (reqUrl.pathname === '/api/public-rooms') {
-      if (req.method !== 'GET') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-      sendJson(res, 200, { rooms: roomManager.listPublicRooms() });
-      return;
-    }
-
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Method Not Allowed');
-      return;
-    }
-
-    let safePath = '/';
-    try {
-      safePath = decodeURIComponent(reqUrl.pathname);
-    } catch (_) {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Bad Request');
-      return;
-    }
-
-    if (safePath === '/') {
-      safePath = '/index.html';
-    }
-
-    const resolvedPath = path.resolve(publicDir, `.${safePath}`);
-    if (!resolvedPath.startsWith(publicDir + path.sep) && resolvedPath !== path.join(publicDir, 'index.html')) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Forbidden');
-      return;
-    }
-
-    fs.stat(resolvedPath, (err, stat) => {
-      if (err || !stat.isFile()) {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Not Found');
-        return;
-      }
-
-      const ext = path.extname(resolvedPath).toLowerCase();
-      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      const isHtml = ext === '.html';
-      const headers = {
-        'Content-Type': contentType,
-        'Content-Length': stat.size,
-        'Cache-Control': isHtml
-          ? 'private, no-store, no-cache, must-revalidate, max-age=0'
-          : 'public, max-age=0, must-revalidate',
-        'CDN-Cache-Control': isHtml ? 'no-store' : 'max-age=0, must-revalidate',
-        'Cloudflare-CDN-Cache-Control': isHtml ? 'no-store' : 'max-age=0, must-revalidate'
-      };
-
-      res.writeHead(200, headers);
-
-      if (req.method === 'HEAD') {
-        res.end();
-        return;
-      }
-
-      const stream = fs.createReadStream(resolvedPath);
-      stream.on('error', () => {
-        if (!res.headersSent) {
-          res.writeHead(500);
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
         }
-        res.end();
+        res.end(JSON.stringify(quote));
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/leaderboard') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        applyTerfensReadCors(req, res);
+        if (req.method === 'HEAD') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end();
+          return;
+        }
+        sendJson(res, 200, leaderboard.getLeaderboards(10));
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/daily-leaderboard') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        applyTerfensReadCors(req, res);
+        if (req.method === 'HEAD') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end();
+          return;
+        }
+        const dateParam = reqUrl.searchParams.get('date');
+        const info = getDailySeedInfo(dateParam || getViennaDateKey());
+        sendJson(res, 200, {
+          ok: true,
+          ...info,
+          entries: leaderboard.getDailyLeaderboard(info.dateKey, 10)
+        });
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/daily-score') {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!getBucket(submitBuckets, ip, options.submitCapacity || 10, options.submitRefill || 10 / 600).consume(1)) {
+          res.setHeader('Retry-After', '60');
+          sendJson(res, 429, { ok: false, error: 'Einreichungslimit erreicht – bitte etwas warten.' });
+          return;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req, 4 * 1024);
+        } catch (err) {
+          sendJson(
+            res,
+            err.statusCode || 400,
+            { ok: false, error: err.message },
+            err.closeConnection ? { Connection: 'close' } : {}
+          );
+          return;
+        }
+        const result = leaderboard.recordDailyScore({
+          dateKey: body.dateKey,
+          name: sanitizeNickname(body.name, 'BESI-Ing'),
+          score: Number(body.score),
+          runTimeMs: body.runTimeMs !== undefined ? Number(body.runTimeMs) : 0,
+          skin: body.skin
+        });
+        if (!result.ok) {
+          sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 201, result);
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/ghost/solo') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (req.method === 'HEAD') {
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
+            'CDN-Cache-Control': 'no-store',
+            'Cloudflare-CDN-Cache-Control': 'no-store'
+          });
+          res.end();
+          return;
+        }
+        sendJson(res, 200, { ok: true, ghost: leaderboard.getTopSoloGhost() });
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/leaderboard/solo') {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!getBucket(submitBuckets, ip, options.submitCapacity || 10, options.submitRefill || 10 / 600).consume(1)) {
+          res.setHeader('Retry-After', '60');
+          sendJson(res, 429, { ok: false, error: 'Einreichungslimit erreicht – bitte etwas warten.' });
+          return;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req, 40 * 1024);
+        } catch (err) {
+          sendJson(
+            res,
+            err.statusCode || 400,
+            { ok: false, error: err.message },
+            err.closeConnection ? { Connection: 'close' } : {}
+          );
+          return;
+        }
+        const lvlNum = typeof body.level === 'number' && Number.isFinite(body.level) ? Math.max(1, Math.min(4, Math.round(body.level))) : 1;
+        const meta = body.victory ? 'Kampagne ✓' : `Level ${lvlNum}`;
+        const result = leaderboard.recordScore({
+          category: 'solo',
+          name: sanitizeNickname(body.name, 'BESI-Ing'),
+          score: Number(body.score),
+          stockPrice: Number(body.stockPrice),
+          level: lvlNum,
+          skin: body.skin,
+          ghost: body.ghost,
+          meta
+        });
+        if (!result.ok) {
+          sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 201, result);
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/public-rooms') {
+        if (req.method !== 'GET') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        sendJson(res, 200, { rooms: roomManager.listPublicRooms() });
+        return;
+      }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+
+      let safePath = '/';
+      try {
+        safePath = decodeURIComponent(reqUrl.pathname);
+      } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Bad Request');
+        return;
+      }
+
+      if (safePath.includes('\0')) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Bad Request');
+        return;
+      }
+
+      if (safePath === '/') {
+        safePath = '/index.html';
+      }
+
+      const resolvedPath = path.resolve(publicDir, `.${safePath}`);
+      if (!resolvedPath.startsWith(publicDir + path.sep) && resolvedPath !== path.join(publicDir, 'index.html')) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      fs.stat(resolvedPath, (err, stat) => {
+        if (err || !stat.isFile()) {
+          if (!res.headersSent) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          }
+          res.end('Not Found');
+          return;
+        }
+
+        const ext = path.extname(resolvedPath).toLowerCase();
+        const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+        const isHtml = ext === '.html';
+        const headers = {
+          'Content-Type': contentType,
+          'Content-Length': stat.size,
+          'Cache-Control': isHtml
+            ? 'private, no-store, no-cache, must-revalidate, max-age=0'
+            : 'public, max-age=0, must-revalidate',
+          'CDN-Cache-Control': isHtml ? 'no-store' : 'max-age=0, must-revalidate',
+          'Cloudflare-CDN-Cache-Control': isHtml ? 'no-store' : 'max-age=0, must-revalidate'
+        };
+
+        res.writeHead(200, headers);
+
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+
+        const stream = fs.createReadStream(resolvedPath);
+        stream.on('error', () => {
+          if (!res.headersSent) {
+            res.writeHead(500);
+          }
+          res.end();
+        });
+        stream.pipe(res);
       });
-      stream.pipe(res);
-    });
+    } catch (_) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { ok: false, error: 'Interner Serverfehler.' });
+      } else {
+        try { res.end(); } catch (_) {}
+      }
+    }
   });
 
   wss = new WebSocketServer({
@@ -434,32 +491,46 @@ function createAppServer(options = {}) {
   });
 
   server.on('upgrade', (req, socket, head) => {
-    const reqUrl = new URL(req.url || '/', 'http://localhost');
-    if (reqUrl.pathname !== '/ws') {
-      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    try {
+      let reqUrl;
+      try {
+        reqUrl = new URL(req.url || '/', 'http://localhost');
+      } catch (_) {
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
-    const origin = req.headers.origin;
-    if (!isAllowedWsOrigin(origin, allowedOrigins)) {
-      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+      if (reqUrl.pathname !== '/ws') {
+        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
-    const ip = getClientIp(req);
-    if (!ipCounter.canAdd(ip)) {
-      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+      const origin = req.headers.origin;
+      if (!isAllowedWsOrigin(origin, allowedOrigins, { allowLocalhost: allowLocalhostWs })) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      ws._clientIp = ip;
-      ipCounter.add(ip);
-      wss.emit('connection', ws, req);
-    });
+      const ip = getClientIp(req);
+      if (!ipCounter.canAdd(ip)) {
+        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws._clientIp = ip;
+        ipCounter.add(ip);
+        wss.emit('connection', ws, req);
+      });
+    } catch (_) {
+      try {
+        socket.destroy();
+      } catch (_) {}
+    }
   });
 
   wss.on('connection', (ws) => {

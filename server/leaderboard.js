@@ -23,6 +23,17 @@ function clampFinite2(val, min, max, fallback) {
 
 const DAILY_EPOCH_KEY = '2026-12-25';
 const DAILY_REGIMES = ['bull', 'mild_bull', 'neutral', 'mild_bear', 'bear'];
+const MAX_REALISTIC_SCORE = 250000;
+const MAX_REALISTIC_STOCK_PRICE = 5000;
+const MAX_ROWS_PER_BUCKET = 100;
+
+function isValidCalendarDateKey(raw) {
+  const key = String(raw || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const [y, m, d] = key.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return Number.isFinite(dt.getTime()) && dt.toISOString().slice(0, 10) === key;
+}
 
 function getViennaDateKey(date = new Date()) {
   const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -35,8 +46,8 @@ function getViennaDateKey(date = new Date()) {
 }
 
 function getDailySeedInfo(dateKey = getViennaDateKey()) {
-  const cleanKey = /^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))
-    ? String(dateKey)
+  const cleanKey = isValidCalendarDateKey(dateKey)
+    ? String(dateKey).trim()
     : getViennaDateKey();
   const parseUtc = (k) => {
     const [y, m, d] = k.split('-').map(Number);
@@ -185,10 +196,25 @@ function createLeaderboardStore(dbPath) {
     };
   }
 
+  const pruneCategoryStmt = db.prepare(`
+    DELETE FROM leaderboard_entries
+    WHERE category = ? AND id NOT IN (
+      SELECT id FROM leaderboard_entries
+      WHERE category = ?
+      ORDER BY score DESC, stock_price DESC, created_at ASC, id ASC
+      LIMIT ?
+    )
+  `);
+
   function recordScore(payload = {}) {
     const category = VALID_CATEGORIES.includes(payload.category) ? payload.category : 'solo';
-    if (typeof payload.score !== 'number' || !Number.isFinite(payload.score) || payload.score <= 0) {
-      return { ok: false, error: 'Ungültige Punktzahl (> 0 erforderlich).' };
+    if (
+      typeof payload.score !== 'number' ||
+      !Number.isFinite(payload.score) ||
+      payload.score <= 0 ||
+      payload.score > MAX_REALISTIC_SCORE
+    ) {
+      return { ok: false, statusCode: 400, error: `Ungültige Punktzahl (1–${MAX_REALISTIC_SCORE}).` };
     }
 
     const safeLevel = clampInt(payload.level, 1, 4, 1);
@@ -204,8 +230,8 @@ function createLeaderboardStore(dbPath) {
       }
     }
 
-    const score = clampInt(payload.score, 1, 9999999, 1);
-    const stockPrice = clampFinite2(payload.stockPrice, 0, 99999, 50);
+    const score = clampInt(payload.score, 1, MAX_REALISTIC_SCORE, 1);
+    const stockPrice = clampFinite2(payload.stockPrice, 0, MAX_REALISTIC_STOCK_PRICE, 50);
     const name = sanitizeNickname(payload.name, 'BESI-Ing');
     const skin = sanitizeSkin(payload.skin, 'classic');
     const metaRaw = typeof payload.meta === 'string' ? payload.meta.replace(/[<>&"'`]/g, '').trim() : '';
@@ -242,6 +268,7 @@ function createLeaderboardStore(dbPath) {
           ghostSaved = true;
         }
       }
+      pruneCategoryStmt.run(category, category, MAX_ROWS_PER_BUCKET);
       db.exec('COMMIT');
     } catch (err) {
       try {
@@ -320,14 +347,37 @@ function createLeaderboardStore(dbPath) {
     }));
   }
 
+  const pruneDailyStmt = db.prepare(`
+    DELETE FROM daily_leaderboard
+    WHERE date_key = ? AND id NOT IN (
+      SELECT id FROM daily_leaderboard
+      WHERE date_key = ?
+      ORDER BY score DESC, run_time_ms ASC, created_at ASC, id ASC
+      LIMIT ?
+    )
+  `);
+
   function recordDailyScore(raw = {}) {
-    const info = getDailySeedInfo(raw.dateKey);
+    const todayKey = getViennaDateKey();
+    const yesterdayKey = getViennaDateKey(new Date(Date.now() - 86400000));
+    let requestedKey = todayKey;
+    if (raw.dateKey !== undefined && raw.dateKey !== null && String(raw.dateKey).trim() !== '') {
+      const candidate = String(raw.dateKey).trim();
+      if (!isValidCalendarDateKey(candidate)) {
+        return { ok: false, statusCode: 400, error: 'Ungültiges Tages-Datum.' };
+      }
+      if (candidate !== todayKey && candidate !== yesterdayKey) {
+        return { ok: false, statusCode: 400, error: 'Tages-Challenge abgelaufen oder noch nicht aktiv.' };
+      }
+      requestedKey = candidate;
+    }
+    const info = getDailySeedInfo(requestedKey);
     const rawScore = Number(raw.score);
-    if (!Number.isFinite(rawScore) || rawScore < 0 || rawScore > 9999999) {
+    if (!Number.isFinite(rawScore) || rawScore < 1 || rawScore > MAX_REALISTIC_SCORE) {
       return { ok: false, statusCode: 400, error: 'Ungültiger Score.' };
     }
     const rawTime = raw.runTimeMs !== undefined ? Number(raw.runTimeMs) : 0;
-    if (!Number.isFinite(rawTime) || rawTime < 0 || rawTime > 3600000) {
+    if (!Number.isFinite(rawTime) || rawTime < 1000 || rawTime > 3600000) {
       return { ok: false, statusCode: 400, error: 'Ungültige Laufzeit.' };
     }
     const name = sanitizeNickname(raw.name, 'BESI-Ing');
@@ -336,6 +386,7 @@ function createLeaderboardStore(dbPath) {
     const skin = sanitizeSkin(raw.skin, 'classic');
     const createdAt = Date.now();
     const res = insertDailyStmt.run(info.dateKey, name, score, runTimeMs, skin, createdAt);
+    pruneDailyStmt.run(info.dateKey, info.dateKey, MAX_ROWS_PER_BUCKET);
     return {
       ok: true,
       ...info,

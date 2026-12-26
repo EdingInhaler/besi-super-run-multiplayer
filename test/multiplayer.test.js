@@ -20,6 +20,7 @@ const {
 const { createAppServer } = require('../server/index');
 const seededTrack = require('../public/seeded-track');
 const { computeNextDailyStreak } = require('../public/daily');
+const { getViennaDateKey } = require('../server/leaderboard');
 
 function createWsHelper(url, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -1096,89 +1097,205 @@ test('Daily Challenge API: deterministic seed, SQLite persistence, Top-10 orderi
     dbPath: ':memory:',
     host: '127.0.0.1',
     port: 0,
-    stockAutoStart: false
+    stockAutoStart: false,
+    submitCapacity: 30
   });
   const port = await app.listen();
   const base = `http://127.0.0.1:${port}`;
+  const todayKey = getViennaDateKey(new Date());
+  const yesterdayKey = getViennaDateKey(new Date(Date.now() - 86400000));
+  const futureKey = getViennaDateKey(new Date(Date.now() + 2 * 86400000));
   try {
-    // 1. Deterministic seed for same dateKey + read-only CORS allow/deny
-    const d1Res = await fetch(`${base}/api/daily-leaderboard?date=2026-12-25`, {
+    // 1. Deterministic seed for same dateKey + read-only CORS allow/deny + CORP header
+    const d1Res = await fetch(`${base}/api/daily-leaderboard?date=${yesterdayKey}`, {
       headers: { Origin: 'https://terfens.me' }
     });
     assert.equal(d1Res.status, 200);
     assert.equal(d1Res.headers.get('access-control-allow-origin'), 'https://terfens.me');
+    assert.equal(d1Res.headers.get('cross-origin-resource-policy'), 'cross-origin');
     const d1 = await d1Res.json();
     assert.equal(d1.ok, true);
-    assert.equal(d1.dateKey, '2026-12-25');
-    assert.equal(d1.dailyNumber, 1);
+    assert.equal(d1.dateKey, yesterdayKey);
+    assert.ok(Number.isInteger(d1.dailyNumber) && d1.dailyNumber >= 1);
 
-    const d2Res = await fetch(`${base}/api/daily-leaderboard?date=2026-12-25`, {
+    const d2Res = await fetch(`${base}/api/daily-leaderboard?date=${yesterdayKey}`, {
       headers: { Origin: 'https://evil.example' }
     });
     assert.equal(d2Res.headers.get('access-control-allow-origin'), null);
     const d2 = await d2Res.json();
     assert.equal(d1.seed, d2.seed);
 
-    const dOther = await (await fetch(`${base}/api/daily-leaderboard?date=2026-12-26`)).json();
+    const dOther = await (await fetch(`${base}/api/daily-leaderboard?date=${todayKey}`)).json();
     assert.notEqual(d1.seed, dOther.seed);
 
     // 2. Submit daily scores and verify Top-10 ranking
     const s1 = await fetch(`${base}/api/daily-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: '2026-12-25', name: 'Alice', score: 3200, runTimeMs: 18500, skin: 'classic' })
+      body: JSON.stringify({ dateKey: yesterdayKey, name: 'Alice', score: 3200, runTimeMs: 18500, skin: 'classic' })
     });
     assert.equal(s1.status, 201);
 
     const s2 = await fetch(`${base}/api/daily-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: '2026-12-25', name: 'Bob', score: 4500, runTimeMs: 17200, skin: 'gold_bull' })
+      body: JSON.stringify({ dateKey: yesterdayKey, name: 'Bob', score: 4500, runTimeMs: 17200, skin: 'gold_bull' })
     });
     assert.equal(s2.status, 201);
 
     const bad = await fetch(`${base}/api/daily-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: '2026-12-25', name: 'Bad', score: -5, runTimeMs: 1000 })
+      body: JSON.stringify({ dateKey: yesterdayKey, name: 'Bad', score: -5, runTimeMs: 1000 })
     });
     assert.equal(bad.status, 400);
 
-    const lb = await (await fetch(`${base}/api/daily-leaderboard?date=2026-12-25`)).json();
+    const badFuture = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: futureKey, name: 'TimeTravel', score: 1000, runTimeMs: 5000 })
+    });
+    assert.equal(badFuture.status, 400);
+
+    const badCalendar = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-02-31', name: 'BadDate', score: 1000, runTimeMs: 5000 })
+    });
+    assert.equal(badCalendar.status, 400);
+
+    const lb = await (await fetch(`${base}/api/daily-leaderboard?date=${yesterdayKey}`)).json();
     assert.equal(lb.entries.length, 2);
     assert.equal(lb.entries[0].name, 'Bob');
     assert.equal(lb.entries[0].score, 4500);
     assert.equal(lb.entries[1].name, 'Alice');
 
-    // 3. Regular leaderboard also grants read-only CORS only to terfens.me
+    // 3. Regular leaderboard also grants read-only CORS + CORP only to terfens.me
     const mainLb = await fetch(`${base}/api/leaderboard`, { headers: { Origin: 'https://terfens.me' } });
     assert.equal(mainLb.headers.get('access-control-allow-origin'), 'https://terfens.me');
+    assert.equal(mainLb.headers.get('cross-origin-resource-policy'), 'cross-origin');
     const mainLbBad = await fetch(`${base}/api/leaderboard`, { headers: { Origin: 'https://evil.example' } });
     assert.equal(mainLbBad.headers.get('access-control-allow-origin'), null);
 
-    // 4. Tie-breaker orders faster runTimeMs first and rejects invalid runTimeMs
+    // 4. Tie-breaker orders faster runTimeMs first and rejects invalid runTimeMs / score bounds
     const tieSlow = await fetch(`${base}/api/daily-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: '2026-12-26', name: 'SlowTie', score: 3000, runTimeMs: 22000, skin: 'classic' })
+      body: JSON.stringify({ dateKey: todayKey, name: 'SlowTie', score: 3000, runTimeMs: 22000, skin: 'classic' })
     });
     assert.equal(tieSlow.status, 201);
     const tieFast = await fetch(`${base}/api/daily-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: '2026-12-26', name: 'FastTie', score: 3000, runTimeMs: 14500, skin: 'classic' })
+      body: JSON.stringify({ dateKey: todayKey, name: 'FastTie', score: 3000, runTimeMs: 14500, skin: 'classic' })
     });
     assert.equal(tieFast.status, 201);
     const badTime = await fetch(`${base}/api/daily-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dateKey: '2026-12-26', name: 'BadTime', score: 1000, runTimeMs: -10 })
+      body: JSON.stringify({ dateKey: todayKey, name: 'BadTime', score: 1000, runTimeMs: -10 })
     });
     assert.equal(badTime.status, 400);
-    const tieLb = await (await fetch(`${base}/api/daily-leaderboard?date=2026-12-26`)).json();
+    const tooHighDaily = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: todayKey, name: 'Cheater', score: 999999, runTimeMs: 5000 })
+    });
+    assert.equal(tooHighDaily.status, 400);
+    const tieLb = await (await fetch(`${base}/api/daily-leaderboard?date=${todayKey}`)).json();
     assert.equal(tieLb.entries[0].name, 'FastTie');
     assert.equal(tieLb.entries[1].name, 'SlowTie');
+
+    // 5. Solo score bounds and JSON null/array crash resistance
+    const nullDaily = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'null'
+    });
+    assert.equal(nullDaily.status, 400);
+    const nullSolo = await fetch(`${base}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'null'
+    });
+    assert.equal(nullSolo.status, 400);
+    const zeroSolo = await fetch(`${base}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Zero', score: 0 })
+    });
+    assert.equal(zeroSolo.status, 400);
+    const hugeSolo = await fetch(`${base}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Huge', score: 300000 })
+    });
+    assert.equal(hugeSolo.status, 400);
+
+    // 6. Null-byte and malformed percent-encoding return 400 without crashing
+    const rawStatus = (rawPath) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(await rawStatus('/%00'), 400);
+    assert.equal(await rawStatus('/%E0%A4%A'), 400);
   } finally {
+    await app.close();
+  }
+});
+
+test('Host self-rejoin is idempotent and eliminated player state updates are ignored', async () => {
+  const app = createAppServer({
+    dbPath: ':memory:',
+    host: '127.0.0.1',
+    port: 0,
+    stockAutoStart: false,
+    countdownMs: 50
+  });
+  const port = await app.listen();
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+  let host;
+  let guest;
+  try {
+    host = await createWsHelper(wsUrl);
+    host.send({ type: 'create_room', name: 'Host', mode: 'last_standing' });
+    const created = await host.waitFor((m) => m.type === 'room_joined');
+    const code = created.room.code;
+
+    // Self-rejoin should keep host inside the room and emit room_joined cleanly
+    host.send({ type: 'join_room', code, name: 'Host' });
+    const rejoined = await host.waitFor((m) => m.type === 'room_joined');
+    assert.equal(rejoined.room.code, code);
+    assert.equal(rejoined.room.players.length, 1);
+
+    guest = await createWsHelper(wsUrl);
+    guest.send({ type: 'join_room', code, name: 'Guest' });
+    await guest.waitFor((m) => m.type === 'room_joined');
+    await host.waitFor((m) => m.type === 'room_update' && m.room.players.length === 2);
+
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitFor((m) => m.type === 'room_update' && m.room.players.some((p) => p.name === 'Guest' && p.ready));
+
+    host.send({ type: 'start_match' });
+    await host.waitFor((m) => m.type === 'match_start');
+
+    guest.send({ type: 'eliminated', score: 120, progress: 0.4, stockPrice: 110 });
+    await host.waitFor((m) => m.type === 'player_event' && m.event === 'eliminated');
+
+    // Attempt to overwrite score/progress after elimination via state message
+    guest.send({ type: 'state', x: 500, y: 100, score: 99999, progress: 0.99, stockPrice: 999 });
+    host.send({ type: 'finish', score: 500, progress: 1, stockPrice: 130, runTimeMs: 4000 });
+    const results = await host.waitFor((m) => m.type === 'match_results');
+    const guestEntry = results.leaderboard.find((p) => p.name === 'Guest');
+    assert.equal(guestEntry.score, 120);
+    assert.equal(guestEntry.progress, 0.4);
+  } finally {
+    if (host) await host.close();
+    if (guest) await guest.close();
     await app.close();
   }
 });

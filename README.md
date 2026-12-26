@@ -16,7 +16,7 @@ Playable 2D Jump-&-Run browser game inspired by **BESI** (BE Semiconductor Indus
   - **Crash-Challenge (`<= -1.5 %`):** Higher risk & faster hazards/enemies with extra score multiplier (`1.5×`)
   - **Seitwärtsmarkt (`-1.5 %` to `+1.5 %`):** Balanced standard market mode
 - **#1 Solo Ghost-Replay (`/api/ghost/solo`):** Automatically records compact, validated `(t, x, y)` replay telemetry (`<= 32 KB` limit) for new #1 Solo highscores in SQLite, toggleable in the Solo HUD (`G` key or HUD button) as a semi-transparent `#1 Ghost` runner
-- **Unlockable Player Skins (`5` Skins):** Unlock *BESI Ingenieur*, *Reinraum-Elite*, *Börsen-Bulle*, *Cyber-Bonding*, and *ATH-Legende* via score milestones stored in `localStorage`; selectable in Start/Join/Lobby menus and synchronized live across Multiplayer matches
+- **Unlockable Player Skins (`8` Skins):** Unlock bonus skins via score milestones stored in `localStorage`; selectable in Start/Join/Lobby menus and synchronized live across Multiplayer matches
 - **Persistent SQLite Top-10 Leaderboard & Safe Migrations:** Separate Solo & Multiplayer highscores stored across server restarts (`CREATE TABLE IF NOT EXISTS` / idempotent `ALTER TABLE` upgrades preserve existing data)
 - **Game Modes:** **Last Runner Standing** (3 lives) and **Punkte-Rennen** (infinite respawns)
 - **Controls:** Full PC keyboard controls (`Arrow`/`WASD`, `Space`, `G` for Ghost) & responsive Mobile touch/swipe controls
@@ -24,7 +24,7 @@ Playable 2D Jump-&-Run browser game inspired by **BESI** (BE Semiconductor Indus
 
 ## Local Development & Tests
 
-Requires **Node.js 20+** (tested on Node 22 with built-in `node:sqlite`).
+Requires **Node.js 22.13+** (uses built-in `node:sqlite`).
 
 ```bash
 npm ci

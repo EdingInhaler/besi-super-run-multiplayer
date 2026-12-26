@@ -318,28 +318,50 @@
 
   const elReconnectBar = document.getElementById('mpReconnectBar');
   const btnMpReconnect = document.getElementById('btnMpReconnect');
+  const elGlobalDisconnect = document.getElementById('mpGlobalDisconnectBar');
+  const btnGlobalReconnect = document.getElementById('btnMpGlobalReconnect');
+  const btnGlobalExit = document.getElementById('btnMpGlobalExit');
 
   function setReconnectBarVisible(visible) {
     if (elReconnectBar) elReconnectBar.hidden = !visible;
+    if (elGlobalDisconnect) {
+      const mode = window.BesiGame ? window.BesiGame.getMode() : '';
+      const inMatch = mode === 'playing' || mode === 'countdown' || mode === 'mpresults';
+      elGlobalDisconnect.hidden = !(visible && inMatch && mp.room);
+    }
+  }
+
+  function triggerReconnect() {
+    setReconnectBarVisible(false);
+    showErrorBanner(elLobbyError, '');
+    showErrorBanner(elJoinError, '');
+    showToast('Verbinde neu …');
+    if (mp.room && mp.room.code) {
+      sendWs({
+        type: 'join_room',
+        code: mp.room.code,
+        name: mp.nickname,
+        color: mp.color,
+        skin: mp.skin
+      });
+    } else {
+      ensureSocket();
+    }
   }
 
   if (btnMpReconnect) {
-    btnMpReconnect.addEventListener('click', () => {
+    btnMpReconnect.addEventListener('click', triggerReconnect);
+  }
+  if (btnGlobalReconnect) {
+    btnGlobalReconnect.addEventListener('click', triggerReconnect);
+  }
+  if (btnGlobalExit) {
+    btnGlobalExit.addEventListener('click', () => {
+      mp.room = null;
+      mp.playerId = null;
+      stopTelemetry();
       setReconnectBarVisible(false);
-      showErrorBanner(elLobbyError, '');
-      showErrorBanner(elJoinError, '');
-      showToast('Verbinde neu …');
-      if (mp.room && mp.room.code) {
-        sendWs({
-          type: 'join_room',
-          code: mp.room.code,
-          name: mp.nickname,
-          color: mp.color,
-          skin: mp.skin
-        });
-      } else {
-        ensureSocket();
-      }
+      if (window.BesiGame) window.BesiGame.exitMultiplayerToMenu('start');
     });
   }
 
@@ -483,6 +505,11 @@
         break;
 
       case 'error':
+        if (typeof msg.error === 'string' && /Raum nicht gefunden|bereits beendet/i.test(msg.error)) {
+          mp.room = null;
+          mp.playerId = null;
+          stopTelemetry();
+        }
         showErrorBanner(elJoinError, msg.error);
         showErrorBanner(elLobbyError, msg.error);
         showToast(msg.error || 'Fehler');

@@ -16,7 +16,7 @@
       platKind: 'lift',
       enemyTypes: ['miner', 'cart'],
       hazardType: 'rock',
-      itemTypes: ['silicon', 'gear'],
+      itemTypes: ['wafer', 'gear'],
       milestoneBonus: 20.0
     },
     {

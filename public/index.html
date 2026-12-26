@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>BESI Super Run – Online-Multiplayer &amp; Börsen-Kampagne</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230ea5e9'/><text x='16' y='23' font-family='monospace' font-size='20' font-weight='bold' text-anchor='middle' fill='white'>B</text></svg>" />
 <style>
@@ -518,7 +518,7 @@
     position: absolute;
     inset: 0;
     display: none;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
     padding: 16px;
     background: rgba(7, 11, 22, 0.9);
@@ -535,11 +535,49 @@
   .panel {
     width: 100%;
     max-width: 740px;
+    margin: auto;
     background: rgba(15, 23, 42, 0.97);
     border: 1px solid rgba(148, 163, 184, 0.28);
     border-radius: 14px;
     padding: 18px 22px;
     box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+
+  .table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .lvl-card:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+
+  .mp-global-disconnect {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(127, 29, 29, 0.95);
+    border: 1px solid rgba(248, 113, 113, 0.65);
+    color: #fef2f2;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  }
+
+  .mp-global-disconnect[hidden] {
+    display: none !important;
   }
 
   .panel-header {
@@ -1196,6 +1234,10 @@
     }
   }
 
+  .touch-controls.force-hidden {
+    display: none !important;
+  }
+
   .v3-chip {
     display: inline-block;
     font-size: 11px;
@@ -1681,11 +1723,11 @@
         <canvas id="sparklineCanvas" width="106" height="28"></canvas>
       </div>
       <div class="hud-actions">
-        <button class="icon-btn ghost-toggle-btn active" id="btnGhostToggle" type="button" title="#1 Solo-Ghost ein-/ausblenden (G)" aria-pressed="true">👻<span class="ghost-btn-label">Ghost</span></button>
-        <button class="icon-btn" id="btnPause" title="Pause (P)">⏸</button>
-        <button class="icon-btn" id="btnRestart" title="Level neu starten (R)">↺</button>
-        <button class="icon-btn" id="btnMute" title="Ton an/aus (M)">🔊</button>
-        <button class="icon-btn" id="btnTouchToggle" title="Touch-Buttons ein/aus">🎮</button>
+        <button class="icon-btn ghost-toggle-btn active" id="btnGhostToggle" type="button" title="#1 Solo-Ghost ein-/ausblenden (G)" aria-label="Solo-Ghost umschalten" aria-pressed="true">👻<span class="ghost-btn-label">Ghost</span></button>
+        <button class="icon-btn" id="btnPause" type="button" title="Pause (P)" aria-label="Spiel pausieren">⏸</button>
+        <button class="icon-btn" id="btnRestart" type="button" title="Level neu starten (R)" aria-label="Level neu starten">↺</button>
+        <button class="icon-btn" id="btnMute" type="button" title="Ton an/aus (M)" aria-label="Ton umschalten">🔊</button>
+        <button class="icon-btn" id="btnTouchToggle" type="button" title="Touch-Buttons ein/aus" aria-label="Touch-Buttons umschalten">🎮</button>
       </div>
     </div>
   </header>
@@ -1699,6 +1741,11 @@
 
   <!-- Main Stage -->
   <main class="stage-wrap">
+    <div class="mp-global-disconnect" id="mpGlobalDisconnectBar" hidden role="alert">
+      <span>Verbindung zum Server unterbrochen</span>
+      <button type="button" class="btn btn-secondary" id="btnMpGlobalReconnect">Neu verbinden</button>
+      <button type="button" class="btn btn-secondary" id="btnMpGlobalExit">Hauptmenü</button>
+    </div>
     <canvas id="gameCanvas" width="960" height="540"></canvas>
 
     <!-- LIVE MP LEADERBOARD HUD -->
@@ -1911,7 +1958,7 @@
     </section>
 
     <!-- TOP-10 LEADERBOARD OVERLAY -->
-    <section class="overlay" id="overlayLeaderboard">
+    <section class="overlay" id="overlayLeaderboard" role="dialog" aria-modal="true" aria-label="Top-10 Bestenliste">
       <div class="panel" style="max-width:640px;">
         <div class="panel-header">
           <div>
@@ -1926,6 +1973,7 @@
           <button type="button" class="tab-btn" id="tabLbSolo" role="tab" aria-selected="false">Solo Top 10</button>
         </div>
 
+        <div class="table-scroll">
         <table class="results-table">
           <thead>
             <tr>
@@ -1938,6 +1986,7 @@
           </thead>
           <tbody id="leaderboardRows"></tbody>
         </table>
+        </div>
 
         <p class="subtitle" id="leaderboardStatusMsg" style="margin-top:10px;"></p>
 
@@ -1948,7 +1997,7 @@
     </section>
 
     <!-- DAILY CHALLENGE OVERLAY -->
-    <section class="overlay" id="overlayDaily">
+    <section class="overlay" id="overlayDaily" role="dialog" aria-modal="true" aria-label="Tages-Challenge">
       <div class="panel" style="max-width:640px;">
         <div class="panel-header">
           <div>
@@ -1960,6 +2009,7 @@
 
         <p class="subtitle" id="dailyStreakText" style="margin-bottom:10px;"></p>
 
+        <div class="table-scroll">
         <table class="results-table">
           <thead>
             <tr>
@@ -1971,6 +2021,7 @@
           </thead>
           <tbody id="dailyRows"></tbody>
         </table>
+        </div>
 
         <p class="subtitle" id="dailyStatusMsg" style="margin-top:10px;"></p>
 
@@ -1983,7 +2034,7 @@
     </section>
 
     <!-- MULTIPLAYER RESULTS OVERLAY -->
-    <section class="overlay" id="overlayMpResults">
+    <section class="overlay" id="overlayMpResults" role="dialog" aria-modal="true" aria-label="Multiplayer Siegerehrung">
       <div class="panel" style="max-width:640px;">
         <div class="panel-header">
           <div>
@@ -1992,6 +2043,7 @@
           </div>
         </div>
 
+        <div class="table-scroll">
         <table class="results-table">
           <thead>
             <tr>
@@ -2004,6 +2056,7 @@
           </thead>
           <tbody id="mpResultsRows"></tbody>
         </table>
+        </div>
 
         <p class="subtitle" id="mpResultsHint" style="margin-top:10px;"></p>
 

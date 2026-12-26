@@ -334,6 +334,9 @@ function createStockTracker(options = {}) {
         }
       }
 
+      const prevKey = snapshot
+        ? `${snapshot.price}|${snapshot.changePercent}|${snapshot.marketOpen}|${snapshot.stale}|${snapshot.source}|${snapshot.liveEvent?.id || ''}`
+        : '';
       if (nextQuote) {
         lastLiveSnapshot = nextQuote;
         snapshot = nextQuote;
@@ -356,9 +359,12 @@ function createStockTracker(options = {}) {
       }
 
       const out = cloneSnapshot(snapshot);
-      try {
-        onUpdate(out);
-      } catch (_) {}
+      const nextKey = `${out.price}|${out.changePercent}|${out.marketOpen}|${out.stale}|${out.source}|${out.liveEvent?.id || ''}`;
+      if (nextKey !== prevKey) {
+        try {
+          onUpdate(out);
+        } catch (_) {}
+      }
       return out;
     })().finally(() => {
       inFlight = null;

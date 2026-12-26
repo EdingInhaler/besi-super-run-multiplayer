@@ -292,6 +292,9 @@ function isTrustedProxyIp(remote) {
   if (!remote || typeof remote !== 'string') return false;
   const ip = remote.startsWith('::ffff:') ? remote.slice(7) : remote;
   if (ip === '127.0.0.1' || ip === '::1') return true;
+  if (String(process.env.TRUST_PROXY || '').toLowerCase() === 'loopback') {
+    return false;
+  }
   if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
   if (ip.startsWith('172.')) {
     const second = Number(ip.split('.')[1]);
@@ -309,7 +312,8 @@ function getClientIp(req) {
     }
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string' && xff.trim()) {
-      return xff.split(',')[0].trim();
+      const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
     }
   }
   return remote;
@@ -350,11 +354,11 @@ function buildAllowedOriginSet(extraCsv = process.env.ALLOWED_ORIGINS || '') {
   return set;
 }
 
-function isAllowedWsOrigin(origin, allowedSet) {
+function isAllowedWsOrigin(origin, allowedSet, { allowLocalhost = process.env.NODE_ENV !== 'production' } = {}) {
   if (!origin || typeof origin !== 'string') return true;
   const clean = origin.trim().replace(/\/+$/, '');
   if (allowedSet && allowedSet.has(clean)) return true;
-  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean)) return true;
+  if (allowLocalhost && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean)) return true;
   return false;
 }
 

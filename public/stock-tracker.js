@@ -158,12 +158,14 @@
     if (!q) return;
 
     if (elDot) {
-      elDot.className = 'live-dot ' + (q.source === 'fallback' ? 'offline' : q.marketOpen ? 'live' : 'closed');
+      elDot.className = 'live-dot ' + (q.source === 'fallback' ? 'offline' : q.stale ? 'closed' : q.marketOpen ? 'live' : 'closed');
     }
 
     if (elLabel) {
       if (q.source === 'fallback') {
         elLabel.textContent = 'BASIS · BESI.AS (OFFLINE)';
+      } else if (q.stale) {
+        elLabel.textContent = 'VERZÖGERT · BESI.AS';
       } else if (q.marketOpen) {
         elLabel.textContent = 'LIVE · BESI.AS (AMS)';
       } else {

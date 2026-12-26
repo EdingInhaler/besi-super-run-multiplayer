@@ -211,6 +211,16 @@ class RoomManager {
       return { ok: false, error: 'Ungültiger Freundschaftscode (z. B. K7P-4M9).' };
     }
 
+    const existing = this._getMembership(socket);
+    if (existing && existing.room.code === normalized) {
+      this._send(existing.player, {
+        type: 'room_joined',
+        playerId: existing.player.id,
+        room: this.serializeRoom(existing.room)
+      });
+      return { ok: true, code: existing.room.code, playerId: existing.player.id, room: existing.room };
+    }
+
     const room = this.rooms.get(normalized);
     if (!room) {
       return { ok: false, error: 'Raum nicht gefunden oder bereits beendet.' };
@@ -225,23 +235,27 @@ class RoomManager {
     }
 
     this.removeSocket(socket, 'switched_room');
+    const activeRoom = this.rooms.get(normalized);
+    if (!activeRoom || activeRoom.status !== 'lobby' || activeRoom.players.size >= this.maxPlayers) {
+      return { ok: false, error: 'Raum nicht gefunden oder bereits beendet.' };
+    }
 
-    const chosenColor = color ? sanitizeColor(color, room.players.size) : this._pickDefaultColor(room);
+    const chosenColor = color ? sanitizeColor(color, activeRoom.players.size) : this._pickDefaultColor(activeRoom);
     const player = this._createPlayer(socket, name, chosenColor, skin);
     player.ready = false;
 
-    room.players.set(player.id, player);
-    room.lastActivity = Date.now();
-    this.clientToRoom.set(socket, { code: room.code, playerId: player.id });
+    activeRoom.players.set(player.id, player);
+    activeRoom.lastActivity = Date.now();
+    this.clientToRoom.set(socket, { code: activeRoom.code, playerId: player.id });
 
-    const serialized = this.serializeRoom(room);
+    const serialized = this.serializeRoom(activeRoom);
     this._send(player, {
       type: 'room_joined',
       playerId: player.id,
       room: serialized
     });
     this._broadcast(
-      room,
+      activeRoom,
       {
         type: 'room_update',
         room: serialized,
@@ -250,7 +264,7 @@ class RoomManager {
       player.id
     );
 
-    return { ok: true, code: room.code, playerId: player.id, room };
+    return { ok: true, code: activeRoom.code, playerId: player.id, room: activeRoom };
   }
 
   quickMatch(socket, { name, color, skin, mode, theme } = {}) {
@@ -533,6 +547,7 @@ class RoomManager {
     if (!mem) return;
     const { room, player } = mem;
     if (room.status !== 'playing') return;
+    if (player.eliminated || player.finished) return;
 
     const valid = validateStatePayload(msg);
     if (!valid) return;
@@ -551,8 +566,8 @@ class RoomManager {
     player.crouching = valid.crouching;
     player.onGround = valid.onGround;
     player.items = valid.items;
-    player.stockPrice = valid.stockPrice;
-    player.score = Math.max(player.score, valid.score);
+    player.stockPrice = Math.min(5000, valid.stockPrice);
+    player.score = Math.max(player.score, Math.min(250000, valid.score));
     player.progress = Math.max(player.progress, valid.progress);
     if (valid.skin) {
       player.skin = valid.skin;
@@ -579,13 +594,13 @@ class RoomManager {
     if (player.finished || player.eliminated) return;
 
     if (typeof msg.score === 'number' && Number.isFinite(msg.score)) {
-      player.score = Math.max(player.score, Math.min(9999999, Math.round(msg.score)));
+      player.score = Math.max(player.score, Math.min(250000, Math.round(msg.score)));
     }
     if (typeof msg.items === 'number' && Number.isFinite(msg.items)) {
       player.items = Math.max(player.items, Math.min(9999, Math.round(msg.items)));
     }
     if (typeof msg.stockPrice === 'number' && Number.isFinite(msg.stockPrice)) {
-      player.stockPrice = Math.round(Math.max(0, Math.min(99999, msg.stockPrice)) * 100) / 100;
+      player.stockPrice = Math.round(Math.max(0, Math.min(5000, msg.stockPrice)) * 100) / 100;
     }
 
     const reportedProgress =
@@ -603,10 +618,13 @@ class RoomManager {
     if (room.mode !== 'last_standing' || player.eliminated || player.finished) return;
 
     if (typeof msg.score === 'number' && Number.isFinite(msg.score)) {
-      player.score = Math.max(player.score, Math.min(9999999, Math.round(msg.score)));
+      player.score = Math.max(player.score, Math.min(250000, Math.round(msg.score)));
     }
     if (typeof msg.stockPrice === 'number' && Number.isFinite(msg.stockPrice)) {
-      player.stockPrice = Math.round(Math.max(0, Math.min(99999, msg.stockPrice)) * 100) / 100;
+      player.stockPrice = Math.round(Math.max(0, Math.min(5000, msg.stockPrice)) * 100) / 100;
+    }
+    if (typeof msg.progress === 'number' && Number.isFinite(msg.progress)) {
+      player.progress = Math.max(player.progress, Math.max(0, Math.min(1, msg.progress)));
     }
 
     this._markEliminated(room, player);
@@ -881,6 +899,7 @@ class RoomManager {
       if (room.players.size === 0 || now - room.lastActivity > this.roomTtlMs) {
         this._clearRoomTimers(room);
         for (const p of room.players.values()) {
+          this._send(p, { type: 'left_room', reason: 'room_expired' });
           this.clientToRoom.delete(p.socket);
         }
         this.rooms.delete(code);
