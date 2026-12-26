@@ -1530,6 +1530,67 @@
     outline-offset: 2px;
   }
 
+  .daily-hud-badge {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #fef08a;
+    background: rgba(250, 204, 21, 0.16);
+    border: 1px solid rgba(250, 204, 21, 0.55);
+    white-space: nowrap;
+  }
+
+  .daily-hud-badge.active {
+    display: inline-flex;
+  }
+
+  .daily-end-box {
+    display: none;
+    margin: 0 0 12px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(250, 204, 21, 0.45);
+    background: rgba(250, 204, 21, 0.1);
+    color: #fef08a;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .daily-end-box.active {
+    display: block;
+  }
+
+  .mp-reconnect-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fde68a;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .mp-reconnect-bar[hidden] {
+    display: none;
+  }
+
+  .mp-reconnect-bar .btn {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -1551,9 +1612,9 @@
 <script defer src="/skins.js?v=5"></script>
 <script defer src="/seeded-track.js?v=4"></script>
 <script defer src="/stock-tracker.js?v=4"></script>
-<script defer src="/game.js?v=5"></script>
-<script defer src="/multiplayer.js?v=4"></script>
-<script defer src="/daily.js?v=1"></script>
+<script defer src="/game.js?v=6"></script>
+<script defer src="/multiplayer.js?v=5"></script>
+<script defer src="/daily.js?v=2"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -1583,6 +1644,7 @@
       <div class="level-pill" id="hudLevel">LVL 1/4 · ROHSTOFFABBAU</div>
       <div class="lives-box" id="hudLives" title="Verbleibende Leben"></div>
       <div class="status-badges">
+        <span class="daily-hud-badge" id="hudDailyBadge" aria-live="polite"></span>
         <span class="badge-market sideways" id="badgeMarketEvent" title="Aktives Börsen-Live-Event">📊 SEITWÄRTS</span>
         <span class="badge-suit" id="badgeSuit">REINRAUM-ANZUG</span>
         <span class="badge-boost" id="badgeBoost">
@@ -1833,6 +1895,11 @@
           </div>
         </div>
 
+        <div class="mp-reconnect-bar" id="mpReconnectBar" hidden role="status" aria-live="polite">
+          <span>Verbindung zum Server unterbrochen.</span>
+          <button type="button" class="btn btn-secondary" id="btnMpReconnect">Neu verbinden</button>
+        </div>
+
         <div class="mp-error" id="lobbyErrorBanner"></div>
 
         <div class="btn-row">
@@ -2010,6 +2077,7 @@
           <div class="kv-row"><span>Höchster Kurs im Lauf</span><span class="kv-val up" id="goPeak">50,00 €</span></div>
           <div class="kv-row"><span>Endpunkte</span><span class="kv-val" id="goScore">0</span></div>
         </div>
+        <p class="daily-end-box" id="dailyGoResult" role="status" aria-live="polite"></p>
         <div class="solo-submit-box">
           <label class="mp-label" for="soloGoNick">In Solo-Bestenliste eintragen</label>
           <div class="solo-submit-row">
@@ -2058,6 +2126,7 @@
           </div>
         </div>
 
+        <p class="daily-end-box" id="dailyVicResult" role="status" aria-live="polite"></p>
         <div class="solo-submit-box">
           <label class="mp-label" for="soloVicNick">In Solo-Bestenliste eintragen</label>
           <div class="solo-submit-row">

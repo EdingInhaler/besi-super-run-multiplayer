@@ -252,7 +252,7 @@
       if (nextSkin) {
         elStartSkinHint.textContent = `Rekord: ${formatScoreInt(bestScore)} Pkt · Nächster Skin „${nextSkin.name}“ ab ${formatScoreInt(nextSkin.unlockScore)}`;
       } else {
-        elStartSkinHint.textContent = `Rekord: ${formatScoreInt(bestScore)} Pkt · Alle 5 Skins freigeschaltet 🏆`;
+        elStartSkinHint.textContent = `Rekord: ${formatScoreInt(bestScore)} Pkt · Alle ${window.BesiSkins.SKINS.length} Skins freigeschaltet 🏆`;
       }
     }
   }
@@ -316,6 +316,33 @@
     return false;
   }
 
+  const elReconnectBar = document.getElementById('mpReconnectBar');
+  const btnMpReconnect = document.getElementById('btnMpReconnect');
+
+  function setReconnectBarVisible(visible) {
+    if (elReconnectBar) elReconnectBar.hidden = !visible;
+  }
+
+  if (btnMpReconnect) {
+    btnMpReconnect.addEventListener('click', () => {
+      setReconnectBarVisible(false);
+      showErrorBanner(elLobbyError, '');
+      showErrorBanner(elJoinError, '');
+      showToast('Verbinde neu …');
+      if (mp.room && mp.room.code) {
+        sendWs({
+          type: 'join_room',
+          code: mp.room.code,
+          name: mp.nickname,
+          color: mp.color,
+          skin: mp.skin
+        });
+      } else {
+        ensureSocket();
+      }
+    });
+  }
+
   function ensureSocket() {
     if (mp.ws && (mp.ws.readyState === WebSocket.OPEN || mp.ws.readyState === WebSocket.CONNECTING)) {
       return;
@@ -330,6 +357,7 @@
     ws.addEventListener('open', () => {
       mp.connected = true;
       mp.connecting = false;
+      setReconnectBarVisible(false);
       while (mp.pendingQueue.length > 0) {
         const next = mp.pendingQueue.shift();
         ws.send(JSON.stringify(next));
@@ -356,6 +384,7 @@
       stopTelemetry();
       if (hadPending) {
         showErrorBanner(elJoinError, 'WebSocket-Verbindung zum Server fehlgeschlagen.');
+        setReconnectBarVisible(true);
         showToast('WebSocket-Verbindung fehlgeschlagen.');
         return;
       }
@@ -364,7 +393,8 @@
         if (mode === 'playing' || mode === 'countdown' || mode === 'mplobby' || mode === 'mpresults') {
           showErrorBanner(elLobbyError, 'Verbindung zum Server verloren.');
           showErrorBanner(elJoinError, 'Verbindung zum Server verloren.');
-          showToast('Verbindung unterbrochen.');
+          setReconnectBarVisible(true);
+          showToast('Verbindung unterbrochen – bitte neu verbinden.');
         }
       }
     });
@@ -375,6 +405,7 @@
       case 'room_joined':
         mp.playerId = msg.playerId;
         mp.room = msg.room;
+        setReconnectBarVisible(false);
         showErrorBanner(elJoinError, '');
         showErrorBanner(elLobbyError, '');
         renderLobby();

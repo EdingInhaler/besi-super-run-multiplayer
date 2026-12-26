@@ -19,6 +19,7 @@ const {
 } = require('../server/security');
 const { createAppServer } = require('../server/index');
 const seededTrack = require('../public/seeded-track');
+const { computeNextDailyStreak } = require('../public/daily');
 
 function createWsHelper(url, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -1154,9 +1155,50 @@ test('Daily Challenge API: deterministic seed, SQLite persistence, Top-10 orderi
     assert.equal(mainLb.headers.get('access-control-allow-origin'), 'https://terfens.me');
     const mainLbBad = await fetch(`${base}/api/leaderboard`, { headers: { Origin: 'https://evil.example' } });
     assert.equal(mainLbBad.headers.get('access-control-allow-origin'), null);
+
+    // 4. Tie-breaker orders faster runTimeMs first and rejects invalid runTimeMs
+    const tieSlow = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-12-26', name: 'SlowTie', score: 3000, runTimeMs: 22000, skin: 'classic' })
+    });
+    assert.equal(tieSlow.status, 201);
+    const tieFast = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-12-26', name: 'FastTie', score: 3000, runTimeMs: 14500, skin: 'classic' })
+    });
+    assert.equal(tieFast.status, 201);
+    const badTime = await fetch(`${base}/api/daily-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dateKey: '2026-12-26', name: 'BadTime', score: 1000, runTimeMs: -10 })
+    });
+    assert.equal(badTime.status, 400);
+    const tieLb = await (await fetch(`${base}/api/daily-leaderboard?date=2026-12-26`)).json();
+    assert.equal(tieLb.entries[0].name, 'FastTie');
+    assert.equal(tieLb.entries[1].name, 'SlowTie');
   } finally {
     await app.close();
   }
 });
+
+test('Daily streak helper tracks first run, same-day best, consecutive days, and gap reset', () => {
+  const first = computeNextDailyStreak({}, { dateKey: '2026-12-25', score: 1800 });
+  assert.deepEqual(first, { streak: 1, lastDateKey: '2026-12-25', bestScore: 1800, todayScore: 1800 });
+
+  const sameDayLower = computeNextDailyStreak(first, { dateKey: '2026-12-25', score: 900 });
+  assert.deepEqual(sameDayLower, { streak: 1, lastDateKey: '2026-12-25', bestScore: 1800, todayScore: 1800 });
+
+  const sameDayHigher = computeNextDailyStreak(sameDayLower, { dateKey: '2026-12-25', score: 2400 });
+  assert.deepEqual(sameDayHigher, { streak: 1, lastDateKey: '2026-12-25', bestScore: 2400, todayScore: 2400 });
+
+  const nextDay = computeNextDailyStreak(sameDayHigher, { dateKey: '2026-12-26', score: 2100 });
+  assert.deepEqual(nextDay, { streak: 2, lastDateKey: '2026-12-26', bestScore: 2400, todayScore: 2100 });
+
+  const afterGap = computeNextDailyStreak(nextDay, { dateKey: '2026-12-29', score: 3100 });
+  assert.deepEqual(afterGap, { streak: 1, lastDateKey: '2026-12-29', bestScore: 3100, todayScore: 3100 });
+});
+
 
 

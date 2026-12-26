@@ -611,6 +611,14 @@
     bumpBlocks: [],
     bossArenaLocked: false,
     arenaBoxTimer: 0,
+    daily: {
+      active: false,
+      dateKey: '',
+      dailyNumber: 0,
+      seed: 0,
+      seedLabel: '',
+      regime: 'sideways'
+    },
     mp: {
       active: false,
       mode: 'last_standing',
@@ -627,6 +635,20 @@
     }
   };
 
+  function syncDailyHudBadge() {
+    const el = document.getElementById('hudDailyBadge');
+    if (!el) return;
+    if (game.daily.active) {
+      el.textContent = `📅 DAILY #${game.daily.dailyNumber}`;
+      el.title = `Tages-Challenge ${game.daily.dateKey} · Seed ${game.daily.seedLabel}`;
+      el.classList.add('active');
+    } else {
+      el.textContent = '';
+      el.removeAttribute('title');
+      el.classList.remove('active');
+    }
+  }
+
   const SIDEWAYS_EVENT = {
     id: 'sideways',
     name: 'Seitwärtsmarkt',
@@ -642,47 +664,53 @@
     hazardSpeedMultiplier: 1.0
   };
 
+  const BULLRUN_EVENT = {
+    id: 'bullrun',
+    name: 'Bullrun-Modus',
+    badge: 'BULLRUN-MODUS',
+    summary: '+50% Gold-Bonus · +15% Kurs-Boost · +6% Tempo',
+    goldBonusMultiplier: 1.5,
+    scoreMultiplier: 1.0,
+    riskMultiplier: 0.9,
+    gainMultiplier: 1.15,
+    dipMultiplier: 0.9,
+    speedMultiplier: 1.06,
+    enemySpeedMultiplier: 1.0,
+    hazardSpeedMultiplier: 1.0
+  };
+
+  const CRASH_EVENT = {
+    id: 'crash',
+    name: 'Crash-Challenge',
+    badge: 'CRASH-CHALLENGE',
+    summary: 'Höheres Risiko (+25% Dip & schneller) · 1,5× Punkte',
+    goldBonusMultiplier: 1.0,
+    scoreMultiplier: 1.5,
+    riskMultiplier: 1.25,
+    gainMultiplier: 0.92,
+    dipMultiplier: 1.25,
+    speedMultiplier: 1.0,
+    enemySpeedMultiplier: 1.16,
+    hazardSpeedMultiplier: 1.18
+  };
+
   function isLiveSyncOn() {
     return window.BesiStockTracker ? window.BesiStockTracker.isLiveSyncEnabled() : true;
   }
 
   function getActiveMarketEvent() {
+    if (game.daily.active) {
+      const reg = String(game.daily.regime || '').toLowerCase();
+      if (reg === 'bullrun' || reg === 'bull' || reg === 'mild_bull') return BULLRUN_EVENT;
+      if (reg === 'crash' || reg === 'bear' || reg === 'mild_bear') return CRASH_EVENT;
+      return SIDEWAYS_EVENT;
+    }
     if (!isLiveSyncOn()) return SIDEWAYS_EVENT;
     const q = game.mp.active && game.mp.stockQuote ? game.mp.stockQuote : game.liveStock;
     if (q && q.liveEvent) return q.liveEvent;
     const pct = q && typeof q.changePercent === 'number' && Number.isFinite(q.changePercent) ? q.changePercent : 0;
-    if (pct >= 1.5) {
-      return {
-        id: 'bullrun',
-        name: 'Bullrun-Modus',
-        badge: 'BULLRUN-MODUS',
-        summary: '+50% Gold-Bonus · +15% Kurs-Boost · +6% Tempo',
-        goldBonusMultiplier: 1.5,
-        scoreMultiplier: 1.0,
-        riskMultiplier: 0.9,
-        gainMultiplier: 1.15,
-        dipMultiplier: 0.9,
-        speedMultiplier: 1.06,
-        enemySpeedMultiplier: 1.0,
-        hazardSpeedMultiplier: 1.0
-      };
-    }
-    if (pct <= -1.5) {
-      return {
-        id: 'crash',
-        name: 'Crash-Challenge',
-        badge: 'CRASH-CHALLENGE',
-        summary: 'Höheres Risiko (+25% Dip & schneller) · 1,5× Punkte',
-        goldBonusMultiplier: 1.0,
-        scoreMultiplier: 1.5,
-        riskMultiplier: 1.25,
-        gainMultiplier: 0.92,
-        dipMultiplier: 1.25,
-        speedMultiplier: 1.0,
-        enemySpeedMultiplier: 1.16,
-        hazardSpeedMultiplier: 1.18
-      };
-    }
+    if (pct >= 1.5) return BULLRUN_EVENT;
+    if (pct <= -1.5) return CRASH_EVENT;
     return SIDEWAYS_EVENT;
   }
 
@@ -962,14 +990,14 @@
   }
 
   function startLevelGhostRecording(levelNumber) {
-    if (game.mp.active) return;
+    if (game.mp.active || game.daily.active) return;
     const key = String(Math.max(1, Math.min(4, Math.round(Number(levelNumber) || 1))));
     game.soloGhostRec.levels[key] = [];
     game.soloGhostRec.lastSampleMs = -999;
   }
 
   function recordSoloGhostSample(force = false) {
-    if (game.mp.active || !game.player || !game.world) return;
+    if (game.mp.active || game.daily.active || !game.player || !game.world) return;
     const lvlKey = String((Number(game.levelIndex) || 0) + 1);
     if (!game.soloGhostRec.levels[lvlKey]) {
       game.soloGhostRec.levels[lvlKey] = [];
@@ -1133,6 +1161,8 @@
     game.mp.finished = false;
     game.mp.eliminated = false;
     game.mp.ghosts = [];
+    game.daily.active = false;
+    syncDailyHudBadge();
     resetSoloGhostRecording();
     game.levelIndex = startLvl;
     game.lives = 3;
@@ -1530,12 +1560,16 @@
       if (game.collectStreakTimer === 0) game.collectStreak = 0;
     }
 
-    // Clear animation before opening quarterly report
+    // Clear animation before opening quarterly report (or victory for Daily Challenge)
     if (game.levelClearedFlag) {
       game.clearAnimTimer -= dt;
       updateParticlesAndPopups(dt);
       if (game.clearAnimTimer <= 0) {
-        openQuarterlyReport();
+        if (game.daily.active) {
+          openVictoryScreen();
+        } else {
+          openQuarterlyReport();
+        }
       }
       return;
     }
@@ -2354,6 +2388,21 @@
       return;
     }
 
+    // Daily Challenge: seeded track always finishes at the flagpole goal
+    if (game.daily.active) {
+      const g = game.world.goal;
+      if (g && p.x + p.w >= g.x + 6 && !game.levelClearedFlag) {
+        game.levelClearedFlag = true;
+        game.clearAnimTimer = 1.05;
+        const timeBonus = Math.max(0, Math.round((game.world.cfg.parTime - game.levelTime) * 25));
+        addScore(1500 + timeBonus);
+        adjustStock(15.0, g.x, g.y - 90, 'DAILY ZIEL!');
+        SFX.levelClear();
+        spawnConfetti(g.x, g.y - 120, 75);
+      }
+      return;
+    }
+
     // Levels 1-3: Goal Flagpole
     if (game.levelIndex < 3) {
       const g = game.world.goal;
@@ -2609,28 +2658,66 @@
   }
 
   function openGameOver() {
-    recordSoloGhostSample(true);
-    game.soloGhostReplayCache = buildCompactSoloGhostReplay();
+    const wasDaily = game.daily.active;
+    const dailyDetail = wasDaily
+      ? {
+          dateKey: game.daily.dateKey,
+          dailyNumber: game.daily.dailyNumber,
+          seedLabel: game.daily.seedLabel,
+          score: game.score,
+          runTimeMs: Math.round(game.levelTime * 1000),
+          victory: false,
+          skin: game.playerSkin
+        }
+      : null;
+    if (!wasDaily) {
+      recordSoloGhostSample(true);
+      game.soloGhostReplayCache = buildCompactSoloGhostReplay();
+    }
     SFX.gameOver();
     saveRecords();
-    document.getElementById('goLevel').textContent = `Level ${game.levelIndex + 1} · ${LEVEL_CONFIGS[game.levelIndex].shortName}`;
+    document.getElementById('goLevel').textContent = wasDaily
+      ? `Daily #${game.daily.dailyNumber} · ${game.daily.dateKey}`
+      : `Level ${game.levelIndex + 1} · ${LEVEL_CONFIGS[game.levelIndex].shortName}`;
     document.getElementById('goPeak').textContent = fmtEuro(game.peakPrice);
     document.getElementById('goScore').textContent = String(game.score);
+    if (wasDaily) {
+      game.daily.active = false;
+      syncDailyHudBadge();
+    }
     setMode('gameover');
-    window.dispatchEvent(new CustomEvent('besigame:soloend', {
-      detail: {
-        score: game.score,
-        stockPrice: game.stockPrice,
-        level: game.levelIndex + 1,
-        victory: false,
-        skin: game.playerSkin
-      }
-    }));
+    if (wasDaily) {
+      window.dispatchEvent(new CustomEvent('besigame:dailyend', { detail: dailyDetail }));
+    } else {
+      window.dispatchEvent(new CustomEvent('besigame:soloend', {
+        detail: {
+          score: game.score,
+          stockPrice: game.stockPrice,
+          level: game.levelIndex + 1,
+          victory: false,
+          skin: game.playerSkin
+        }
+      }));
+    }
   }
 
   function openVictoryScreen() {
-    recordSoloGhostSample(true);
-    game.soloGhostReplayCache = buildCompactSoloGhostReplay();
+    const wasDaily = game.daily.active;
+    const dailyDetail = wasDaily
+      ? {
+          dateKey: game.daily.dateKey,
+          dailyNumber: game.daily.dailyNumber,
+          seedLabel: game.daily.seedLabel,
+          score: game.score,
+          runTimeMs: Math.round(game.levelTime * 1000),
+          victory: true,
+          skin: game.playerSkin
+        }
+      : null;
+    if (!wasDaily) {
+      recordSoloGhostSample(true);
+      game.soloGhostReplayCache = buildCompactSoloGhostReplay();
+    }
     saveRecords();
     const basePrice = game.runStartPrice || START_PRICE;
     const totalPct = ((game.stockPrice - basePrice) / basePrice) * 100;
@@ -2649,25 +2736,37 @@
     }
 
     document.getElementById('vicGrade').textContent = grade;
-    document.getElementById('vicAthLabel').textContent = 'ATH ' + fmtEuro(game.stockPrice);
+    document.getElementById('vicAthLabel').textContent = wasDaily
+      ? `DAILY #${game.daily.dailyNumber}`
+      : 'ATH ' + fmtEuro(game.stockPrice);
     const vicStartEl = document.getElementById('vicStartPrice');
     if (vicStartEl) vicStartEl.textContent = fmtEuro(basePrice);
     document.getElementById('vicFinalPrice').textContent = fmtEuro(game.stockPrice);
     document.getElementById('vicReturn').textContent = fmtPct(totalPct);
     document.getElementById('vicScore').textContent = String(game.score);
     document.getElementById('vicTotals').textContent = `${game.itemsCollected} / ${game.enemiesDefeated}`;
-    document.getElementById('vicVerdict').textContent = verdict;
+    document.getElementById('vicVerdict').textContent = wasDaily
+      ? `Tages-Challenge abgeschlossen in ${game.levelTime.toFixed(1).replace('.', ',')} s!`
+      : verdict;
 
+    if (wasDaily) {
+      game.daily.active = false;
+      syncDailyHudBadge();
+    }
     setMode('victory');
-    window.dispatchEvent(new CustomEvent('besigame:soloend', {
-      detail: {
-        score: game.score,
-        stockPrice: game.stockPrice,
-        level: game.levelIndex + 1,
-        victory: true,
-        skin: game.playerSkin
-      }
-    }));
+    if (wasDaily) {
+      window.dispatchEvent(new CustomEvent('besigame:dailyend', { detail: dailyDetail }));
+    } else {
+      window.dispatchEvent(new CustomEvent('besigame:soloend', {
+        detail: {
+          score: game.score,
+          stockPrice: game.stockPrice,
+          level: game.levelIndex + 1,
+          victory: true,
+          skin: game.playerSkin
+        }
+      }));
+    }
     animateCandlestickChart(victoryCtx, victoryCanvas, [], game.candles, false);
   }
 
@@ -4346,6 +4445,8 @@
     const mpMode = o.mode === 'points_race' ? 'points_race' : 'last_standing';
     const built = window.BesiSeededTrack.buildSeededLevel(seed, themeIdx);
 
+    game.daily.active = false;
+    syncDailyHudBadge();
     game.mp.active = true;
     game.mp.mode = mpMode;
     game.mp.themeIndex = themeIdx;
@@ -4397,6 +4498,8 @@
 
   function exitMultiplayerToMenu(nextMode) {
     game.mp.active = false;
+    game.daily.active = false;
+    syncDailyHudBadge();
     game.mp.stockQuote = null;
     game.mp.finished = false;
     game.mp.eliminated = false;
@@ -4415,6 +4518,43 @@
     game.peakPrice = baseP;
     loadLevel(0, false);
     setMode(nextMode || 'start');
+  }
+
+  function startDailyChallenge(dailyInfo) {
+    const info = dailyInfo && typeof dailyInfo === 'object' ? dailyInfo : {};
+    const seed = Number(info.seed) || 123456;
+    const themeIdx = Math.abs(Math.round(seed)) % 4;
+    const built = window.BesiSeededTrack.buildSeededLevel(seed, themeIdx);
+
+    game.mp.active = false;
+    game.mp.ghosts = [];
+    game.daily = {
+      active: true,
+      dateKey: String(info.dateKey || ''),
+      dailyNumber: Math.max(1, Number(info.dailyNumber) || 1),
+      seed,
+      seedLabel: String(info.seedLabel || `daily-${seed}`),
+      regime: String(info.regime || 'sideways')
+    };
+
+    game.levelIndex = themeIdx;
+    game.lives = 3;
+    game.score = 0;
+    game.itemsCollected = 0;
+    game.enemiesDefeated = 0;
+    game.runStartPrice = START_PRICE;
+    game.lastAppliedLivePrice = null;
+    game.stockPrice = START_PRICE;
+    game.peakPrice = START_PRICE;
+    game.sparkHistory = [START_PRICE, START_PRICE, START_PRICE];
+    game.candles = [];
+
+    initWorldFromBuilt(built.cfg, built, false, false);
+    syncDailyHudBadge();
+    setMode('playing');
+    if (game.player) {
+      spawnPopup(game.player.x + 12, game.player.y - 24, `DAILY #${game.daily.dailyNumber}!`, '#facc15');
+    }
   }
 
   function setGhosts(players) {
@@ -4530,7 +4670,13 @@
     },
     startSolo(levelIdx) {
       game.mp.active = false;
+      game.daily.active = false;
+      syncDailyHudBadge();
       startNewCampaign(levelIdx || 0);
+    },
+    startDailyChallenge,
+    isDailyActive() {
+      return Boolean(game.daily.active);
     }
   };
 
