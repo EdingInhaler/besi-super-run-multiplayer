@@ -1004,15 +1004,18 @@ test('Spieler-Skins: Meilenstein-Katalog & Multiplayer Skin-Sync über Lobby, Wo
   const skins = require('../public/skins');
   const { sanitizeSkin } = require('../server/security');
 
-  assert.equal(skins.SKINS.length, 5);
+  assert.equal(skins.SKINS.length, 8);
   assert.deepEqual(
     skins.SKINS.map((s) => s.unlockScore),
-    [0, 1500, 4000, 8000, 15000]
+    [0, 1500, 4000, 8000, 15000, 22000, 30000, 40000]
   );
   assert.deepEqual(skins.getUnlockedSkinIds(0), ['classic']);
   assert.deepEqual(skins.getUnlockedSkinIds(4000), ['classic', 'cleanroom_pro', 'gold_bull']);
-  assert.deepEqual(skins.getUnlockedSkinIds(15000), skins.VALID_SKIN_IDS);
+  assert.deepEqual(skins.getUnlockedSkinIds(40000), skins.VALID_SKIN_IDS);
   assert.equal(sanitizeSkin('GOLD_BULL'), 'gold_bull');
+  assert.equal(sanitizeSkin('alpen_laser'), 'alpen_laser');
+  assert.equal(sanitizeSkin('KARWENDEL_GOLD'), 'karwendel_gold');
+  assert.equal(sanitizeSkin('wafer_neon'), 'wafer_neon');
   assert.equal(sanitizeSkin('<script>'), 'classic');
   assert.equal(sanitizeSkin('unknown', 'cyber_wafer'), 'cyber_wafer');
 

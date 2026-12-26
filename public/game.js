@@ -588,6 +588,8 @@
     hitStop: 0,
     shakeTimer: 0,
     shakeMag: 0,
+    collectStreak: 0,
+    collectStreakTimer: 0,
     bellSpawned: false,
     bellRung: false,
     victoryDelay: 0,
@@ -1232,6 +1234,8 @@
     game.cameraX = 0;
     game.hitStop = 0;
     game.shakeTimer = 0;
+    game.collectStreak = 0;
+    game.collectStreakTimer = 0;
     game.particles = [];
     game.popups = [];
     game.projectiles = [];
@@ -1423,8 +1427,17 @@
     return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
   }
 
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
   function spawnParticles(x, y, color, count = 10, speed = 150) {
-    for (let i = 0; i < count; i++) {
+    const finalCount = prefersReducedMotion() ? Math.min(count, 3) : count;
+    for (let i = 0; i < finalCount; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
       game.particles.push({
@@ -1452,8 +1465,9 @@
   }
 
   function spawnConfetti(x, y, count = 65) {
+    const finalCount = prefersReducedMotion() ? Math.min(count, 16) : count;
     const colors = ['#22c55e', '#38bdf8', '#facc15', '#f97316', '#f43f5e', '#ffffff'];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < finalCount; i++) {
       game.confetti.push({
         x: x + (Math.random() - 0.5) * 160,
         y: y - Math.random() * 140,
@@ -1511,6 +1525,10 @@
     }
 
     if (game.shakeTimer > 0) game.shakeTimer = Math.max(0, game.shakeTimer - dt);
+    if (game.collectStreakTimer > 0) {
+      game.collectStreakTimer = Math.max(0, game.collectStreakTimer - dt);
+      if (game.collectStreakTimer === 0) game.collectStreak = 0;
+    }
 
     // Clear animation before opening quarterly report
     if (game.levelClearedFlag) {
@@ -1939,6 +1957,8 @@
         it.collected = true;
         game.itemsCollected += 1;
         game.levelItems += 1;
+        game.collectStreak = game.collectStreakTimer > 0 ? game.collectStreak + 1 : 1;
+        game.collectStreakTimer = 1.8;
         if (it.type === 'wafer') {
           addScore(100, { gold: true });
           adjustStock(0.40, it.x, it.y - 10, isBullrun ? 'BULL!' : undefined, { gold: true });
@@ -1954,6 +1974,10 @@
           adjustStock(3.50, it.x, it.y - 12, 'PATENT!', { gold: true });
           SFX.patent();
           spawnParticles(it.x, it.y, '#fde047', isBullrun ? 18 : 14, 140);
+        }
+        if (game.collectStreak >= 3) {
+          spawnPopup(it.x, it.y - 26, `SERIE ×${game.collectStreak}!`, game.collectStreak >= 6 ? '#facc15' : '#38bdf8');
+          spawnParticles(it.x, it.y, '#fde047', Math.min(10, 4 + game.collectStreak), 125);
         }
       }
     }
@@ -2836,7 +2860,7 @@
     ctx.save();
     let shakeX = 0;
     let shakeY = 0;
-    if (game.shakeTimer > 0) {
+    if (game.shakeTimer > 0 && !prefersReducedMotion()) {
       shakeX = (Math.random() - 0.5) * game.shakeMag * 2;
       shakeY = (Math.random() - 0.5) * game.shakeMag * 2;
     }
@@ -3564,7 +3588,7 @@
     const legShift = onGround && Math.abs(vx) > 20 ? Math.sin(animTime * 14) * 3 : 0;
     const teamColor = soloDefault ? '#0ea5e9' : accentColor;
 
-    // Flowing emerald/gold cape for ATH-Legende
+    // Flowing cape / photon ribbon accents
     if (skin === 'bear_hunter') {
       const flutter = Math.sin(now * 9 + animTime * 4) * 2.5;
       const capeStart = facing > 0 ? x + 3 : x + w - 3;
@@ -3578,11 +3602,50 @@
       ctx.fill();
       ctx.fillStyle = '#fde047';
       ctx.fillRect(facing > 0 ? capeBack : capeBack - 3, y + h - 7 + flutter, 3, 3);
+    } else if (skin === 'karwendel_gold') {
+      const flutter = Math.sin(now * 10 + animTime * 5) * 3;
+      const capeStart = facing > 0 ? x + 3 : x + w - 3;
+      const capeBack = facing > 0 ? x - 8 : x + w + 8;
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath();
+      ctx.moveTo(capeStart, y + (big ? 15 : 14));
+      ctx.lineTo(capeBack, y + h - 4 + flutter);
+      ctx.lineTo(capeStart, y + h - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(facing > 0 ? capeBack : capeBack - 4, y + h - 7 + flutter, 4, 3);
+    } else if (skin === 'wafer_neon') {
+      const wave = Math.sin(now * 12 + animTime * 6) * 2.5;
+      const startX = facing > 0 ? x + 2 : x + w - 2;
+      const backX = facing > 0 ? x - 9 : x + w + 9;
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(startX, y + (big ? 14 : 12));
+      ctx.lineTo(backX, y + h - 9 + wave);
+      ctx.lineTo(startX, y + h - 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     if (big) {
       // Reinraum-Anzug (24 x 44) styled per skin
-      const bodyCol = skin === 'cyber_wafer' ? '#0f172a' : skin === 'gold_bull' ? '#fef9c3' : skin === 'bear_hunter' ? '#ecfdf5' : '#f8fafc';
+      const bodyCol = skin === 'cyber_wafer'
+        ? '#0f172a'
+        : skin === 'gold_bull'
+          ? '#fef9c3'
+          : skin === 'bear_hunter'
+            ? '#ecfdf5'
+            : skin === 'alpen_laser'
+              ? '#064e3b'
+              : skin === 'karwendel_gold'
+                ? '#fffbeb'
+                : skin === 'wafer_neon'
+                  ? '#082f49'
+                  : '#f8fafc';
       const stripeCol = skin === 'cleanroom_pro'
         ? (soloDefault ? '#06b6d4' : accentColor)
         : skin === 'gold_bull'
@@ -3591,8 +3654,24 @@
             ? '#c026d3'
             : skin === 'bear_hunter'
               ? (soloDefault ? '#16a34a' : accentColor)
-              : (soloDefault ? '#0284c7' : accentColor);
-      const bootCol = skin === 'cyber_wafer' ? '#22d3ee' : skin === 'gold_bull' ? '#b45309' : (soloDefault ? '#0ea5e9' : accentColor);
+              : skin === 'alpen_laser'
+                ? (soloDefault ? '#10b981' : accentColor)
+                : skin === 'karwendel_gold'
+                  ? (soloDefault ? '#f59e0b' : accentColor)
+                  : skin === 'wafer_neon'
+                    ? '#38bdf8'
+                    : (soloDefault ? '#0284c7' : accentColor);
+      const bootCol = skin === 'cyber_wafer'
+        ? '#22d3ee'
+        : skin === 'gold_bull'
+          ? '#b45309'
+          : skin === 'alpen_laser'
+            ? '#34d399'
+            : skin === 'karwendel_gold'
+              ? '#b45309'
+              : skin === 'wafer_neon'
+                ? '#7dd3fc'
+                : (soloDefault ? '#0ea5e9' : accentColor);
 
       ctx.fillStyle = bodyCol;
       ctx.fillRect(x + 3, y + 16, 18, 20);
@@ -3605,6 +3684,20 @@
       } else if (skin === 'bear_hunter') {
         ctx.fillStyle = '#fde047';
         ctx.fillRect(x + 9, y + 20, 6, 6);
+      } else if (skin === 'alpen_laser') {
+        ctx.fillStyle = '#ecfdf5';
+        ctx.fillRect(x + 7, y + 21, 10, 4);
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(x + 10, y + 18, 4, 10);
+      } else if (skin === 'karwendel_gold') {
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(x + 6, y + 17, 12, 2);
+        ctx.fillRect(x + 9, y + 20, 6, 6);
+      } else if (skin === 'wafer_neon') {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(x + 6, y + 18, 12, 2);
+        ctx.fillStyle = '#a5f3fc';
+        ctx.fillRect(x + 9, y + 20, 6, 6);
       }
 
       ctx.fillStyle = bootCol;
@@ -3613,9 +3706,17 @@
 
       ctx.fillStyle = bodyCol;
       ctx.fillRect(x + 2, y, 20, 16);
-      ctx.fillStyle = skin === 'cyber_wafer' ? '#22d3ee' : skin === 'gold_bull' ? '#f59e0b' : '#38bdf8';
+      ctx.fillStyle = skin === 'cyber_wafer'
+        ? '#22d3ee'
+        : skin === 'gold_bull' || skin === 'karwendel_gold'
+          ? '#f59e0b'
+          : skin === 'alpen_laser'
+            ? '#34d399'
+            : skin === 'wafer_neon'
+              ? '#7dd3fc'
+              : '#38bdf8';
       ctx.fillRect(facing > 0 ? x + 8 : x + 3, y + 4, 13, 8);
-      ctx.fillStyle = skin === 'cyber_wafer' ? '#f0abfc' : '#bae6fd';
+      ctx.fillStyle = skin === 'cyber_wafer' ? '#f0abfc' : skin === 'alpen_laser' ? '#d1fae5' : skin === 'karwendel_gold' ? '#fef08a' : '#bae6fd';
       ctx.fillRect(facing > 0 ? x + 10 : x + 5, y + 5, 6, 3);
 
       // Headgear accessories in suit mode
@@ -3637,6 +3738,32 @@
       } else if (skin === 'cleanroom_pro') {
         ctx.fillStyle = '#22d3ee';
         ctx.fillRect(x + 4, y - 1, 16, 2);
+      } else if (skin === 'alpen_laser') {
+        // Karwendel emerald mountain crest
+        ctx.fillStyle = '#10b981';
+        ctx.beginPath();
+        ctx.moveTo(x + 4, y);
+        ctx.lineTo(x + 10, y - 8);
+        ctx.lineTo(x + 15, y - 3);
+        ctx.lineTo(x + 19, y - 6);
+        ctx.lineTo(x + 21, y);
+        ctx.closePath();
+        ctx.fill();
+      } else if (skin === 'karwendel_gold') {
+        // Sunburst titan crest
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(x + 3, y - 4, 18, 4);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(x + 10, y - 10, 4, 6);
+        ctx.fillRect(x + 4, y - 7, 3, 3);
+        ctx.fillRect(x + 17, y - 7, 3, 3);
+      } else if (skin === 'wafer_neon') {
+        // Floating holographic photon halo
+        const bob = Math.sin(now * 8) * 1.2;
+        ctx.fillStyle = '#7dd3fc';
+        ctx.fillRect(x + 4, y - 6 + bob, 16, 2);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(x + 11, y - 9 + bob, 2, 3);
       }
       if (!soloDefault && skin !== 'classic') {
         ctx.fillStyle = teamColor;
@@ -3735,6 +3862,71 @@
       ctx.fillRect(x + 17, y - 3, 3, 4);
       ctx.fillStyle = '#ef4444';
       ctx.fillRect(x + 11, y + 1, 2, 3);
+    } else if (skin === 'alpen_laser') {
+      // Tiroler Karwendel suit + emerald laser visor + mountain crest
+      ctx.fillStyle = '#064e3b';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = soloDefault ? '#10b981' : accentColor;
+      ctx.fillRect(x + 4, y + 19, 16, 3);
+      ctx.fillStyle = '#d1fae5';
+      ctx.fillRect(x + 10, y + 16, 4, 8);
+      ctx.fillStyle = '#065f46';
+      ctx.fillRect(x + 4, y + 26, 7, 6 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 6 + (legShift > 0 ? -2 : 0));
+      ctx.fillStyle = '#022c22';
+      ctx.fillRect(x + 3, y + 1, 18, 14);
+      ctx.fillStyle = '#34d399';
+      ctx.fillRect(facing > 0 ? x + 8 : x + 4, y + 6, 12, 4);
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y + 1);
+      ctx.lineTo(x + 10, y - 6);
+      ctx.lineTo(x + 15, y - 2);
+      ctx.lineTo(x + 19, y - 5);
+      ctx.lineTo(x + 21, y + 1);
+      ctx.closePath();
+      ctx.fill();
+    } else if (skin === 'karwendel_gold') {
+      // Gilded titan armor + sunburst crest
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = soloDefault ? '#f59e0b' : accentColor;
+      ctx.fillRect(x + 4, y + 17, 16, 5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(x + 10, y + 18, 4, 6);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(x + 4, y + 26, 7, 6 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 6 + (legShift > 0 ? -2 : 0));
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(x + 5, y + 6, 14, 9);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(facing > 0 ? x + 15 : x + 7, y + 9, 3, 3);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(x + 3, y + 1, 18, 5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(x + 10, y - 6, 4, 7);
+      ctx.fillRect(x + 4, y - 3, 3, 4);
+      ctx.fillRect(x + 17, y - 3, 3, 4);
+    } else if (skin === 'wafer_neon') {
+      // Holographic EUV cleanroom suit + photon halo
+      const bob = Math.sin(now * 8) * 1.1;
+      ctx.fillStyle = '#0c4a6e';
+      ctx.fillRect(x + 4, y + 15, 16, 11);
+      ctx.fillStyle = soloDefault ? '#38bdf8' : accentColor;
+      ctx.fillRect(x + 4, y + 18, 16, 3);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(x + 10, y + 16, 4, 8);
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(x + 4, y + 26, 7, 6 + (legShift > 0 ? 0 : -2));
+      ctx.fillRect(x + 13, y + 26, 7, 6 + (legShift > 0 ? -2 : 0));
+      ctx.fillStyle = '#082f49';
+      ctx.fillRect(x + 3, y + 1, 18, 14);
+      ctx.fillStyle = Math.floor(now * 7) % 2 === 0 ? '#7dd3fc' : '#e0f2fe';
+      ctx.fillRect(facing > 0 ? x + 8 : x + 4, y + 6, 12, 4);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(x + 5, y - 4 + bob, 14, 2);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(x + 11, y - 7 + bob, 2, 3);
     } else {
       // Classic BESI Engineer (24 x 32)
       const overallCol = soloDefault ? '#1d4ed8' : accentColor;

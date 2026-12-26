@@ -53,6 +53,36 @@
       primary: '#fde047',
       secondary: '#16a34a',
       desc: 'Goldkrone, Smaragd-Cape & Diamant-Emblem.'
+    },
+    {
+      id: 'alpen_laser',
+      name: 'Alpen-Laser',
+      shortName: 'Alpen',
+      unlockScore: 22000,
+      badge: '🏔️',
+      primary: '#10b981',
+      secondary: '#064e3b',
+      desc: 'Tiroler Karwendel-Anzug mit Smaragd-Laservisier.'
+    },
+    {
+      id: 'karwendel_gold',
+      name: 'Karwendel-Titan',
+      shortName: 'Titan',
+      unlockScore: 30000,
+      badge: '⚡',
+      primary: '#f59e0b',
+      secondary: '#78350f',
+      desc: 'Vergoldete Titan-Rüstung mit Sonnen-Kamm & Energie-Umhang.'
+    },
+    {
+      id: 'wafer_neon',
+      name: 'Wafer-Photon',
+      shortName: 'Photon',
+      unlockScore: 40000,
+      badge: '💎',
+      primary: '#38bdf8',
+      secondary: '#0c4a6e',
+      desc: 'Holografischer EUV-Reinraum-Anzug mit Photonen-Aura.'
     }
   ];
 
