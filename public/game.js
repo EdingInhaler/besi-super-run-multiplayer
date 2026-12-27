@@ -3148,7 +3148,7 @@
         ctx.arc(bx + 80, 220, 28, 0, Math.PI * 2);
         ctx.stroke();
       }
-    } else {
+    } else if (theme === 'exchange') {
       // Exchange & World Market
       const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
       grad.addColorStop(0, '#0b1024');
@@ -3179,7 +3179,8 @@
       for (let tx = -offset; tx < CANVAS_W + 200; tx += 280) {
         ctx.fillText(`▲ BESI ${fmtEuro(game.stockPrice)}   ▲ HYBRID BONDING   ★ ATH`, tx, 78);
       }
-    } else if (theme === 'karwendel') {
+    } else {
+      // Karwendel-Nacht
       const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
       grad.addColorStop(0, '#04091a');
       grad.addColorStop(0.55, '#0b1d36');
