@@ -648,7 +648,8 @@
     const el = document.getElementById('hudDailyBadge');
     if (!el) return;
     if (game.daily.active) {
-      el.textContent = `📅 DAILY #${game.daily.dailyNumber}`;
+      const mLabel = game.daily.mutator && game.daily.mutator.id !== 'classic' ? ` · ${game.daily.mutator.label}` : '';
+      el.textContent = `📅 DAILY #${game.daily.dailyNumber}${mLabel}`;
       el.title = `Tages-Challenge ${game.daily.dateKey} · Seed ${game.daily.seedLabel}`;
       el.classList.add('active');
     } else {
@@ -741,7 +742,8 @@
     const ev = getActiveMarketEvent();
     const scoreMul = ev.scoreMultiplier || 1.0;
     const goldMul = opts && opts.gold ? (ev.goldBonusMultiplier || 1.0) : 1.0;
-    game.score += Math.round(basePoints * scoreMul * goldMul);
+    const dailyMul = game.daily && game.daily.active && game.daily.mutator && game.daily.mutator.id === 'double_coins' ? 2.0 : 1.0;
+    game.score += Math.round(basePoints * scoreMul * goldMul * dailyMul);
     checkSkinUnlocks(game.score);
   }
 
@@ -1720,7 +1722,8 @@
     }
 
     const baseMaxSpd = p.boostTimer > 0 ? BOOST_SPEED : MAX_SPEED;
-    const maxSpd = baseMaxSpd * (getActiveMarketEvent().speedMultiplier || 1.0);
+    const dailyTurbo = game.daily && game.daily.active && game.daily.mutator && game.daily.mutator.id === 'turbo' ? 1.18 : 1.0;
+    const maxSpd = baseMaxSpd * (getActiveMarketEvent().speedMultiplier || 1.0) * dailyTurbo;
     const accel = p.onGround ? MOVE_ACCEL : AIR_ACCEL;
 
     if (moveLeft && !moveRight) {
@@ -1771,7 +1774,8 @@
     }
 
     // Gravity
-    p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+    const dailyGrav = game.daily && game.daily.active && game.daily.mutator && game.daily.mutator.id === 'low_gravity' ? 0.78 : 1.0;
+    p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dailyGrav * dt);
 
     // Move X + Solid Tile Collision
     const totalVx = p.vx + conveyorPush;
@@ -4724,7 +4728,7 @@
     }
     const info = dailyInfo && typeof dailyInfo === 'object' ? dailyInfo : {};
     const seed = Number(info.seed) || 123456;
-    const themeIdx = Math.abs(Math.round(seed)) % 4;
+    const themeIdx = Number.isInteger(info.themeIndex) ? Math.max(0, Math.min(4, info.themeIndex)) : (Math.abs(Math.round(seed)) % 4);
     const built = window.BesiSeededTrack.buildSeededLevel(seed, themeIdx);
 
     game.mp.active = false;
@@ -4735,7 +4739,8 @@
       dailyNumber: Math.max(1, Number(info.dailyNumber) || 1),
       seed,
       seedLabel: String(info.seedLabel || `daily-${seed}`),
-      regime: String(info.regime || 'sideways')
+      regime: String(info.regime || 'sideways'),
+      mutator: info.mutator && typeof info.mutator === 'object' ? info.mutator : null
     };
 
     game.levelIndex = themeIdx;

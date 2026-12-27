@@ -23,6 +23,13 @@ function clampFinite2(val, min, max, fallback) {
 
 const DAILY_EPOCH_KEY = '2026-12-25';
 const DAILY_REGIMES = ['bull', 'mild_bull', 'neutral', 'mild_bear', 'bear'];
+const DAILY_MUTATORS = [
+  { id: 'classic', label: 'Klassisch', desc: 'Standard-Physik & Tempo' },
+  { id: 'low_gravity', label: 'Low-Gravity', desc: 'Leichtere Schwerkraft für höhere Sprünge' },
+  { id: 'turbo', label: 'Turbo-Modus', desc: '+18 % Lauftempo' },
+  { id: 'double_coins', label: 'Doppel-Punkte', desc: '2× Punkte auf jeden Treffer & Wafer' },
+  { id: 'karwendel', label: 'Karwendel-Nacht', desc: 'Alpines Nacht-Biome mit Sternenhimmel' }
+];
 const MAX_REALISTIC_SCORE = 250000;
 const MAX_REALISTIC_STOCK_PRICE = 5000;
 const MAX_ROWS_PER_BUCKET = 100;
@@ -62,7 +69,9 @@ function getDailySeedInfo(dateKey = getViennaDateKey()) {
   }
   const seed = h >>> 0;
   const regime = DAILY_REGIMES[seed % DAILY_REGIMES.length];
-  return { dateKey: cleanKey, dailyNumber, seed, seedLabel: seedStr, regime };
+  const mutator = DAILY_MUTATORS[seed % DAILY_MUTATORS.length];
+  const themeIndex = mutator.id === 'karwendel' ? 4 : (seed % 4);
+  return { dateKey: cleanKey, dailyNumber, seed, seedLabel: seedStr, regime, mutator, themeIndex };
 }
 
 function createLeaderboardStore(dbPath) {

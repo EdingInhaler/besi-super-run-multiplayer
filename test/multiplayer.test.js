@@ -1117,6 +1117,8 @@ test('Daily Challenge API: deterministic seed, SQLite persistence, Top-10 orderi
     assert.equal(d1.ok, true);
     assert.equal(d1.dateKey, yesterdayKey);
     assert.ok(Number.isInteger(d1.dailyNumber) && d1.dailyNumber >= 1);
+    assert.ok(d1.mutator && typeof d1.mutator.id === 'string' && typeof d1.mutator.label === 'string' && typeof d1.mutator.desc === 'string');
+    assert.ok(Number.isInteger(d1.themeIndex) && d1.themeIndex >= 0 && d1.themeIndex <= 4);
 
     const d2Res = await fetch(`${base}/api/daily-leaderboard?date=${yesterdayKey}`, {
       headers: { Origin: 'https://evil.example' }
@@ -1124,6 +1126,7 @@ test('Daily Challenge API: deterministic seed, SQLite persistence, Top-10 orderi
     assert.equal(d2Res.headers.get('access-control-allow-origin'), null);
     const d2 = await d2Res.json();
     assert.equal(d1.seed, d2.seed);
+    assert.deepEqual(d1.mutator, d2.mutator);
 
     const dOther = await (await fetch(`${base}/api/daily-leaderboard?date=${todayKey}`)).json();
     assert.notEqual(d1.seed, dOther.seed);
