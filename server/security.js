@@ -15,7 +15,7 @@ const AVATAR_COLORS = [
   '#f97316'
 ];
 const VALID_MODES = ['last_standing', 'points_race'];
-const VALID_THEMES = [0, 1, 2, 3];
+const VALID_THEMES = [0, 1, 2, 3, 4];
 const VALID_SKINS = VALID_SKIN_IDS;
 const MAX_GHOST_BYTES = 32 * 1024;
 const MIN_GHOST_POINTS = 2;

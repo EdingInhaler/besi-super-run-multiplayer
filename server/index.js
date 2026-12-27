@@ -17,6 +17,8 @@ const { RoomManager } = require('./rooms');
 const { createStockTracker } = require('./stock-tracker');
 const { createLeaderboardStore, getDailySeedInfo, getViennaDateKey } = require('./leaderboard');
 
+const crypto = require('node:crypto');
+
 function applyTerfensReadCors(req, res) {
   const origin = req.headers && req.headers.origin;
   if (origin === 'https://terfens.me' || origin === 'https://www.terfens.me') {
@@ -24,6 +26,30 @@ function applyTerfensReadCors(req, res) {
     res.setHeader('Vary', 'Origin');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   }
+}
+
+function applyTerfensAdminCors(req, res) {
+  const origin = req.headers && req.headers.origin;
+  if (origin === 'https://terfens.me' || origin === 'https://www.terfens.me') {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Besi-Admin-Token');
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  }
+}
+
+function checkBesiAdminToken(req, expected) {
+  const secret = String(expected || '').trim();
+  if (!secret) return { ok: false, statusCode: 503, error: 'BESI_ADMIN_TOKEN nicht konfiguriert.' };
+  const candidate = String(req.headers && req.headers['x-besi-admin-token'] || '').trim();
+  if (!candidate) return { ok: false, statusCode: 401, error: 'Admin-Token fehlt.' };
+  const a = crypto.createHash('sha256').update(candidate).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    return { ok: false, statusCode: 401, error: 'Ungültiges Admin-Token.' };
+  }
+  return { ok: true };
 }
 
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -405,6 +431,34 @@ function createAppServer(options = {}) {
         }
         applyTerfensReadCors(req, res);
         sendJson(res, 200, { rooms: roomManager.listPublicRooms() });
+        return;
+      }
+
+      if (reqUrl.pathname.startsWith('/api/admin/')) {
+        applyTerfensAdminCors(req, res);
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        const auth = checkBesiAdminToken(req, options.adminToken !== undefined ? options.adminToken : process.env.BESI_ADMIN_TOKEN);
+        if (!auth.ok) {
+          sendJson(res, auth.statusCode, { ok: false, error: auth.error });
+          return;
+        }
+        const lbMatch = /^\/api\/admin\/leaderboard\/(\d+)$/.exec(reqUrl.pathname);
+        if (lbMatch && req.method === 'DELETE') {
+          const deleted = leaderboard.deleteEntryById(Number(lbMatch[1]));
+          sendJson(res, deleted ? 200 : 404, deleted ? { ok: true, id: Number(lbMatch[1]) } : { ok: false, error: 'Eintrag nicht gefunden.' });
+          return;
+        }
+        const roomMatch = /^\/api\/admin\/rooms\/([A-Za-z0-9-]+)\/close$/.exec(reqUrl.pathname);
+        if (roomMatch && req.method === 'POST') {
+          const closed = roomManager.forceCloseRoom(roomMatch[1]);
+          sendJson(res, closed ? 200 : 404, closed ? { ok: true, code: roomMatch[1].toUpperCase() } : { ok: false, error: 'Raum nicht gefunden.' });
+          return;
+        }
+        sendJson(res, 404, { ok: false, error: 'Admin-Endpunkt nicht gefunden.' });
         return;
       }
 

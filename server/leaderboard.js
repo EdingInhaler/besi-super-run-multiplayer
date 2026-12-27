@@ -412,6 +412,14 @@ function createLeaderboardStore(dbPath) {
     }
   }
 
+  const deleteByIdStmt = db.prepare('DELETE FROM leaderboard_entries WHERE id = ?');
+  function deleteEntryById(id) {
+    const numId = Number.parseInt(String(id), 10);
+    if (!Number.isInteger(numId) || numId <= 0) return false;
+    const info = deleteByIdStmt.run(numId);
+    return info.changes > 0;
+  }
+
   function close() {
     db.close();
   }
@@ -424,6 +432,7 @@ function createLeaderboardStore(dbPath) {
     getLeaderboards,
     getDailyLeaderboard,
     getTopSoloGhost,
+    deleteEntryById,
     ping,
     close
   };

@@ -1930,8 +1930,19 @@
           vx: 72,
           vy: -175
         });
+      } else if (!game.player.hasShield) {
+        SFX.powerup();
+        game.powerups.push({
+          type: 'shield',
+          x: col * TILE + 5,
+          y: row * TILE - 28,
+          w: 26,
+          h: 26,
+          vx: 64,
+          vy: -170
+        });
       } else {
-        // Already has Reinraum-Anzug: award Patent Star + Stock jump!
+        // Already has Reinraum-Anzug & Schutzschild: award Patent Star + Stock jump!
         SFX.patent();
         addScore(350, { gold: true });
         game.itemsCollected += 1;
@@ -1990,6 +2001,12 @@
           adjustStock(2.50, pu.x, pu.y, 'REINRAUM-ANZUG!');
           SFX.powerup();
           spawnParticles(p.x + p.w / 2, p.y + p.h / 2, '#38bdf8', 14, 150);
+        } else if (pu.type === 'shield') {
+          p.hasShield = true;
+          addScore(250);
+          adjustStock(2.00, pu.x, pu.y, 'SCHUTZSCHILD!');
+          SFX.powerup();
+          spawnParticles(p.x + p.w / 2, p.y + p.h / 2, '#22d3ee', 16, 150);
         } else if (pu.type === 'boost') {
           p.boostTimer = 9.0;
           addScore(500);
@@ -2470,7 +2487,14 @@
     game.shakeMag = 5;
     game.hitStop = 0.045;
 
-    if (p.hasSuit) {
+    if (p.hasShield) {
+      p.hasShield = false;
+      p.invulnTimer = 1.6;
+      p.vy = -240;
+      spawnParticles(p.x + p.w / 2, p.y + p.h / 2, '#22d3ee', 18, 150);
+      adjustStock(0, p.x + p.w / 2, p.y - 12, 'SCHILD ABGEWEHRT!');
+      updateHUD();
+    } else if (p.hasSuit) {
       p.hasSuit = false;
       const oldBottom = p.y + p.h;
       p.h = 32;
@@ -3155,6 +3179,58 @@
       for (let tx = -offset; tx < CANVAS_W + 200; tx += 280) {
         ctx.fillText(`▲ BESI ${fmtEuro(game.stockPrice)}   ▲ HYBRID BONDING   ★ ATH`, tx, 78);
       }
+    } else if (theme === 'karwendel') {
+      const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+      grad.addColorStop(0, '#04091a');
+      grad.addColorStop(0.55, '#0b1d36');
+      grad.addColorStop(1, '#102f3f');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Twinkling alpine stars
+      for (let i = 0; i < 42; i++) {
+        const sx = ((i * 97 - camX * 0.05) % CANVAS_W + CANVAS_W) % CANVAS_W;
+        const sy = 18 + ((i * 53) % 210);
+        const alpha = 0.35 + 0.45 * Math.abs(Math.sin(now * 1.4 + i));
+        ctx.fillStyle = `rgba(224, 242, 254, ${alpha.toFixed(2)})`;
+        ctx.fillRect(sx, sy, i % 5 === 0 ? 3 : 2, i % 5 === 0 ? 3 : 2);
+      }
+
+      // Crescent moon glow
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.12)';
+      ctx.beginPath();
+      ctx.arc(CANVAS_W - 140, 88, 52, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(CANVAS_W - 140, 88, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Karwendel alpine ridges
+      ctx.fillStyle = '#0f2942';
+      ctx.beginPath();
+      ctx.moveTo(0, CANVAS_H);
+      for (let i = -1; i <= 7; i++) {
+        const px = i * 180 - ((camX * 0.14) % 180);
+        ctx.lineTo(px + 90, 195 + ((i * 37) % 60));
+        ctx.lineTo(px + 180, 320);
+      }
+      ctx.lineTo(CANVAS_W, CANVAS_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Snow-tipped closer peaks
+      ctx.fillStyle = '#153a54';
+      ctx.beginPath();
+      ctx.moveTo(0, CANVAS_H);
+      for (let i = -1; i <= 9; i++) {
+        const px = i * 140 - ((camX * 0.28) % 140);
+        ctx.lineTo(px + 70, 275 + ((i * 29) % 45));
+        ctx.lineTo(px + 140, 390);
+      }
+      ctx.lineTo(CANVAS_W, CANVAS_H);
+      ctx.closePath();
+      ctx.fill();
     }
   }
 
@@ -3166,9 +3242,10 @@
       mine:      { top: '#64748b', body: '#334155', accent: '#475569', plat: '#92400e', platTop: '#d97706' },
       factory:   { top: '#475569', body: '#1e293b', accent: '#334155', plat: '#334155', platTop: '#38bdf8' },
       cleanroom: { top: '#7dd3fc', body: '#1e3a5f', accent: '#38bdf8', plat: '#1e40af', platTop: '#e0f2fe' },
-      exchange:  { top: '#eab308', body: '#1e293b', accent: '#334155', plat: '#1e3a8a', platTop: '#facc15' }
+      exchange:  { top: '#eab308', body: '#1e293b', accent: '#334155', plat: '#1e3a8a', platTop: '#facc15' },
+      karwendel: { top: '#67e8f9', body: '#0f2537', accent: '#1e3a5f', plat: '#155e75', platTop: '#a5f3fc' }
     };
-    const pal = palettes[theme];
+    const pal = palettes[theme] || palettes.karwendel;
 
     for (let r = 0; r < ROWS; r++) {
       for (let c = startCol; c <= endCol; c++) {
@@ -3406,6 +3483,27 @@
         ctx.strokeStyle = '#0284c7';
         ctx.lineWidth = 2;
         ctx.strokeRect(pu.x + 2, pu.y + 4, 22, 20);
+      } else if (pu.type === 'shield') {
+        const pulse = 0.72 + 0.28 * Math.sin(now * 6);
+        const cx = pu.x + pu.w / 2;
+        const cy = pu.y + pu.h / 2;
+        ctx.fillStyle = `rgba(34, 211, 238, ${(0.28 * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#0891b2';
+        ctx.strokeStyle = '#a5f3fc';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, pu.y + 3);
+        ctx.lineTo(pu.x + pu.w - 3, pu.y + 8);
+        ctx.lineTo(pu.x + pu.w - 5, pu.y + 17);
+        ctx.lineTo(cx, pu.y + pu.h - 2);
+        ctx.lineTo(pu.x + 5, pu.y + 17);
+        ctx.lineTo(pu.x + 3, pu.y + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
       } else {
         // Hybrid-Bonding-Boost Chip
         const hue = Math.floor((now * 240) % 360);
@@ -4537,7 +4635,7 @@
   function loadSeededMatch(opts) {
     const o = opts || {};
     const seed = Number(o.seed) || 123456;
-    const themeIdx = Math.max(0, Math.min(3, Number(o.themeIndex) || 0));
+    const themeIdx = Math.max(0, Math.min(4, Number(o.themeIndex) || 0));
     const mpMode = o.mode === 'points_race' ? 'points_race' : 'last_standing';
     const built = window.BesiSeededTrack.buildSeededLevel(seed, themeIdx);
 

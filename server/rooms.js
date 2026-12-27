@@ -907,6 +907,20 @@ class RoomManager {
     }
   }
 
+  forceCloseRoom(rawCode) {
+    const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const room = this.rooms.get(code);
+    if (!room) return false;
+    this._clearRoomTimers(room);
+    for (const p of room.players.values()) {
+      this._send(p, { type: 'error', message: 'Raum wurde von der Moderation geschlossen.' });
+      this._send(p, { type: 'left_room', reason: 'admin_closed' });
+      this.clientToRoom.delete(p.socket);
+    }
+    this.rooms.delete(code);
+    return true;
+  }
+
   getStats() {
     let players = 0;
     for (const room of this.rooms.values()) {

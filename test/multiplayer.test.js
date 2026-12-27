@@ -1317,5 +1317,78 @@ test('Daily streak helper tracks first run, same-day best, consecutive days, and
   assert.deepEqual(afterGap, { streak: 1, lastDateKey: '2026-12-29', bestScore: 3100, todayScore: 3100 });
 });
 
+test('Admin endpoints enforce BESI_ADMIN_TOKEN, delete leaderboard entries, force-close rooms, and allow Karwendel-Nacht theme 4', async () => {
+  const { VALID_THEMES } = require('../server/security');
+  assert.ok(VALID_THEMES.includes(4), 'Expected theme 4 (Karwendel-Nacht) in VALID_THEMES');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'besi-admin-'));
+  const adminToken = 'besi-test-admin-secret-99';
+  const app = createAppServer({
+    host: '127.0.0.1',
+    port: 0,
+    dbPath: path.join(tmpDir, 'besi.sqlite'),
+    adminToken
+  });
+  const port = await app.listen();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let host;
+  try {
+    // Submit a solo score
+    const postRes = await fetch(`${baseUrl}/api/leaderboard/solo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'FakeRunner', score: 4200, stockPrice: 75, level: 2 })
+    });
+    assert.equal(postRes.status, 201);
+    const lbBefore = await (await fetch(`${baseUrl}/api/leaderboard`)).json();
+    const fakeEntry = lbBefore.solo.find((e) => e.name === 'FakeRunner');
+    assert.ok(fakeEntry && fakeEntry.id > 0);
+
+    // Without token -> 401
+    const noAuth = await fetch(`${baseUrl}/api/admin/leaderboard/${fakeEntry.id}`, {
+      method: 'DELETE',
+      headers: { Origin: 'https://terfens.me' }
+    });
+    assert.equal(noAuth.status, 401);
+    assert.equal(noAuth.headers.get('access-control-allow-origin'), 'https://terfens.me');
+
+    // OPTIONS preflight -> 204
+    const pre = await fetch(`${baseUrl}/api/admin/leaderboard/${fakeEntry.id}`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://terfens.me' }
+    });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), 'https://terfens.me');
+
+    // With token -> 200 and entry removed
+    const delRes = await fetch(`${baseUrl}/api/admin/leaderboard/${fakeEntry.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Besi-Admin-Token': adminToken, Origin: 'https://terfens.me' }
+    });
+    assert.equal(delRes.status, 200);
+    const lbAfter = await (await fetch(`${baseUrl}/api/leaderboard`)).json();
+    assert.ok(!lbAfter.solo.some((e) => e.id === fakeEntry.id));
+
+    // Create a public room with theme 4 and force-close it via admin endpoint
+    host = await createWsHelper(`ws://127.0.0.1:${port}/ws`);
+    host.send({ type: 'create_room', name: 'HostA', mode: 'last_standing', theme: 4, isPublic: true });
+    const joined = await host.waitFor((m) => m.type === 'room_joined');
+    assert.equal(joined.room.theme, 4);
+
+    const closeRes = await fetch(`${baseUrl}/api/admin/rooms/${joined.room.code}/close`, {
+      method: 'POST',
+      headers: { 'X-Besi-Admin-Token': adminToken }
+    });
+    assert.equal(closeRes.status, 200);
+    const pubAfter = await (await fetch(`${baseUrl}/api/public-rooms`)).json();
+    assert.equal(pubAfter.rooms.length, 0);
+  } finally {
+    if (host) await host.close();
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 

@@ -51,6 +51,17 @@
       hazardType: 'laser',
       itemTypes: ['wafer', 'gear'],
       milestoneBonus: 42.0
+    },
+    {
+      id: 5,
+      shortName: 'KARWENDEL-NACHT',
+      title: 'Online-Rennen · Karwendel-Nacht (Alpin)',
+      theme: 'karwendel',
+      platKind: 'shuttle',
+      enemyTypes: ['dust', 'esd'],
+      hazardType: 'laser',
+      itemTypes: ['wafer', 'gear'],
+      milestoneBonus: 50.0
     }
   ];
 
