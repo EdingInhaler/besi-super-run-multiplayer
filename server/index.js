@@ -210,6 +210,7 @@ function createAppServer(options = {}) {
       }
 
       if (reqUrl.pathname === '/healthz') {
+        applyTerfensReadCors(req, res);
         const dbOk = leaderboard.ping();
         sendJson(res, dbOk ? 200 : 503, { ok: dbOk, dbOk, ...roomManager.getStats() });
         return;
@@ -402,6 +403,7 @@ function createAppServer(options = {}) {
           res.end('Method Not Allowed');
           return;
         }
+        applyTerfensReadCors(req, res);
         sendJson(res, 200, { rooms: roomManager.listPublicRooms() });
         return;
       }
