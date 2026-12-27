@@ -18,6 +18,7 @@ services:
       PORT: 3002
       DATA_DIR: /app/data
       MAX_ROOMS: 100
+      BESI_ADMIN_TOKEN: "${BESI_ADMIN_TOKEN:-}"
       NODE_OPTIONS: "--max-old-space-size=320"
     volumes:
       - besirunner_data:/app/data
